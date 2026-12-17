@@ -19,13 +19,13 @@ describe('RandomVibz Light 3D Glass UI System', () => {
 
   it('exports the mandatory cement, cream, white, and accent palette tokens', () => {
     expect(RV_COLORS.background).toBe('#E5E5E3');
-    expect(RV_COLORS.cream).toBe('#F4F1EB');
+    expect(RV_COLORS.cream).toBe('#F8F7F3');
     expect(RV_COLORS.surface).toBe('#FFFFFF');
-    expect(RV_COLORS.surfaceSecondary).toBe('#F8F8F6');
-    expect(RV_COLORS.textPrimary).toBe('#252525');
-    expect(RV_COLORS.textSecondary).toBe('#777777');
-    expect(RV_COLORS.accent).toBe('#8B75D7');
-    expect(RV_COLORS.border).toBe('#E4E4E2');
+    expect(RV_COLORS.surfaceSecondary).toBe('#F8F7F3');
+    expect(RV_COLORS.textPrimary).toBe('#292929');
+    expect(RV_COLORS.textSecondary).toBe('#6B6B68');
+    expect(RV_COLORS.accent).toBe('#8B79D9');
+    expect(RV_COLORS.border).toBe('rgba(255, 255, 255, 0.72)');
   });
 
   it('renders GlassCard variants cleanly', () => {

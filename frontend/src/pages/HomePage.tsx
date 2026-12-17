@@ -47,7 +47,7 @@ export function HomePage() {
           {FAQS.map((faq, idx) => {
             const isOpen = openFaq === idx;
             return (
-              <GlassCard key={faq.q} variant="default" padding="none" className="overflow-hidden">
+              <GlassCard key={faq.q} variant="cream" interactive padding="none" className="overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setOpenFaq(isOpen ? null : idx)}

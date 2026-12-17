@@ -10,9 +10,9 @@ export interface GlassBadgeProps extends HTMLAttributes<HTMLSpanElement> {
 }
 
 const TONE_CLASSES: Record<GlassBadgeTone, string> = {
-  neutral: 'bg-white/80 text-ink border-border',
-  accent: 'bg-accent-50/90 text-accent-700 border-accent-200',
-  cream: 'bg-cream/90 text-ink border-border',
+  neutral: 'bg-white/80 text-ink border-white/85 shadow-glass-sm',
+  accent: 'bg-accent-50/90 text-accent-700 border-accent-200/80 shadow-glass-sm',
+  cream: 'bg-cream/90 text-ink border-white/85 shadow-glass-sm',
   success: 'bg-emerald-50/95 text-emerald-700 border-emerald-200',
   warning: 'bg-amber-50/95 text-amber-800 border-amber-200',
   danger: 'bg-red-50/95 text-red-700 border-red-200',

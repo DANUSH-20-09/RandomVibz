@@ -39,7 +39,7 @@ export function LoginPage() {
             onError={(msg) => setError(msg)}
           />
 
-          <div className="rounded-2xl bg-surface-secondary border border-border p-4 text-left space-y-2 text-xs text-ink-secondary">
+          <div className="rounded-2xl bg-cream/95 border border-white/85 shadow-glass-sm p-4 text-left space-y-2 text-xs text-ink-secondary">
             <div className="flex items-center gap-2 font-medium text-ink">
               <ShieldCheck className="w-4 h-4 text-accent-600 shrink-0" />
               <span>Why Google Sign-In only?</span>

@@ -164,15 +164,15 @@ export function MembershipPage() {
             )}
           </ul>
 
-          <div className="p-3.5 rounded-2xl bg-cream border border-border text-xs text-ink-secondary flex items-start gap-2">
-            <ShieldCheck className="w-4 h-4 text-accent-600 shrink-0 mt-0.5" />
+          <div className="p-3.5 rounded-2xl bg-cream/95 border border-white/85 shadow-glass-sm text-xs text-ink-secondary flex items-start gap-2">
+            <ShieldCheck className="w-4 h-4 text-accent-500 shrink-0 mt-0.5" />
             <span>
               Payments are verified server-side before entitlements activate. Core random video and text chat stays available to all verified members.
             </span>
           </div>
         </div>
 
-        <div className="md:col-span-5 rounded-3xl bg-cream border border-border p-6 space-y-5 text-center">
+        <div className="md:col-span-5 rounded-3xl bg-cream/95 border border-white/90 shadow-glass p-6 space-y-5 text-center">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
               Global Pricing

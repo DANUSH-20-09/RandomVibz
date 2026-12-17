@@ -32,7 +32,7 @@ export function Footer() {
   ];
 
   return (
-    <footer className="mt-16 border-t border-border bg-cream/85 backdrop-blur-md">
+    <footer className="mt-16 border-t border-white/80 bg-cream/90 backdrop-blur-xl">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-10">
           <div className="md:col-span-5 space-y-4">

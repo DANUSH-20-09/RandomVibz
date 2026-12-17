@@ -77,7 +77,7 @@ export function SafetyActionModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="safety-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/25 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/15 backdrop-blur-md"
     >
       <GlassCard variant="elevated" padding="lg" className="max-w-md w-full space-y-5">
         <div className="flex items-start justify-between gap-3">
@@ -144,7 +144,7 @@ export function SafetyActionModal({
               />
             </div>
 
-            <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-cream border border-border cursor-pointer text-xs text-ink">
+            <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-cream/95 border border-white/85 shadow-glass-sm cursor-pointer text-xs text-ink">
               <input
                 type="checkbox"
                 checked={alsoBlock}

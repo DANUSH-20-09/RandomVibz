@@ -126,7 +126,7 @@ export function ChatEntryPortal() {
           type="button"
           disabled={launchingMode !== null}
           onClick={() => handleEnterChat('text')}
-          className="inline-flex items-center justify-center gap-2.5 min-w-[144px] min-h-[50px] px-7 py-3 rounded-2xl border-2 border-accent-500 bg-white text-accent-700 font-display font-bold text-base shadow-glass-sm hover:bg-accent-50 transition-all disabled:opacity-60"
+          className="inline-flex items-center justify-center gap-2.5 min-w-[144px] min-h-[50px] px-7 py-3 rounded-2xl border-2 border-accent-500/85 bg-white/90 backdrop-blur-md text-accent-700 font-display font-bold text-base shadow-glass-sm hover:bg-white hover:-translate-y-0.5 transition-all disabled:opacity-60"
         >
           {launchingMode === 'text' ? (
             <Loader2 className="w-5 h-5 animate-spin" />
@@ -155,7 +155,7 @@ export function ChatEntryPortal() {
 
       {/* Interest Tags Pill Input + Language Picker */}
       <div className="max-w-lg mx-auto space-y-2.5">
-        <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-white border border-border-strong shadow-sm focus-within:border-accent-500 focus-within:ring-4 focus-within:ring-accent-500/10">
+        <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-white/90 backdrop-blur-md border border-white/90 shadow-glass-sm focus-within:border-accent-400 focus-within:bg-white focus-within:ring-4 focus-within:ring-accent-500/15 transition-all">
           <Tag className="w-4 h-4 text-ink-secondary shrink-0" aria-hidden="true" />
 
           {interests.map((tag) => (
@@ -189,7 +189,7 @@ export function ChatEntryPortal() {
             aria-label="Preferred language"
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
-            className="rounded-xl bg-cream border border-border px-2.5 py-1 text-xs font-medium text-ink focus:outline-none focus:border-accent-500"
+            className="rounded-xl bg-cream/95 border border-white/85 shadow-glass-sm px-2.5 py-1 text-xs font-medium text-ink focus:outline-none focus:border-accent-500"
           >
             {QUICK_LANGUAGES.map((l) => (
               <option key={l.code || 'any'} value={l.code}>
@@ -241,17 +241,17 @@ export function ChatEntryPortal() {
         )}
       </div>
 
-      {/* 4 Mini Feature Cards matching Screenshot 1 */}
+      {/* 4 Mini Cream White #F8F7F3 3D Floating Feature Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-2 text-center">
         {FEATURE_TILES.map((item) => {
           const Icon = item.icon;
           return (
             <div
               key={item.title}
-              className="rounded-2xl bg-white/85 border border-border p-4 shadow-glass-sm space-y-2 hover:border-accent-300 transition-colors"
+              className="rounded-2xl bg-cream/90 backdrop-blur-md border border-white/90 p-4 shadow-glass-sm space-y-2 hover:shadow-glass hover:-translate-y-0.5 hover:border-accent-300/70 transition-all"
             >
-              <div className="mx-auto w-9 h-9 rounded-xl bg-accent-50 border border-accent-200/80 flex items-center justify-center">
-                <Icon className="w-4 h-4 text-accent-600" aria-hidden="true" />
+              <div className="mx-auto w-9 h-9 rounded-xl bg-white/90 border border-white shadow-glass-sm flex items-center justify-center">
+                <Icon className="w-4 h-4 text-accent-500" aria-hidden="true" />
               </div>
               <h2 className="font-display text-xs sm:text-sm font-bold text-ink">{item.title}</h2>
               <p className="text-[11px] text-ink-secondary leading-relaxed">{item.description}</p>

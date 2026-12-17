@@ -818,8 +818,8 @@ export function VideoChatPage() {
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(360px,45%)_1fr] gap-3">
         {/* LEFT COLUMN: Stacked Stranger Video (top) + Local Camera Preview (bottom) */}
         <div className="grid grid-rows-2 gap-3 h-[500px] sm:h-[580px] lg:h-full min-h-0">
-          {/* Remote Stranger Video Feed */}
-          <div className="relative rounded-2xl overflow-hidden bg-[#4A4A4C] border border-white/50 shadow-glass-md flex items-center justify-center">
+          {/* Remote Stranger Video Feed (Soft Glass 3D Cream Frame) */}
+          <div className="relative rounded-3xl overflow-hidden bg-cream/85 backdrop-blur-xl border border-white/85 shadow-glass-lg flex items-center justify-center">
             <video
               ref={remoteVideoRef}
               autoPlay
@@ -830,31 +830,31 @@ export function VideoChatPage() {
               )}
             />
 
-            {/* Remote Waiting / Searching / Idle Overlay */}
+            {/* Remote Waiting / Searching / Idle Frosted Cream Overlay */}
             {callState !== 'connected' && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-[#4D4D50] to-[#3B3B3E] text-white">
+              <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-white/90 via-cream to-accent-50/75 text-ink">
                 {callState === 'queued' || callState === 'connecting_ws' || callState === 'connecting_peer' ? (
                   <div className="flex flex-col items-center gap-3">
-                    <div className="relative w-14 h-14 rounded-full bg-white/10 border border-white/25 flex items-center justify-center">
-                      <Radio className="w-7 h-7 text-accent-300 animate-pulse" />
+                    <div className="relative w-14 h-14 rounded-full bg-white/90 border border-white shadow-glass flex items-center justify-center">
+                      <Radio className="w-7 h-7 text-accent-500 animate-pulse" />
                     </div>
-                    <p className="text-sm font-medium text-white/95 max-w-xs">{statusHeadline}</p>
+                    <p className="text-sm font-semibold text-ink max-w-xs">{statusHeadline}</p>
                   </div>
                 ) : callState === 'reconnecting' ? (
-                  <div className="flex flex-col items-center gap-2 bg-black/45 px-4 py-3 rounded-xl backdrop-blur-md">
-                    <Loader2 className="w-6 h-6 text-amber-300 animate-spin" />
-                    <p className="text-xs font-medium text-amber-100">Reconnecting video...</p>
+                  <div className="flex flex-col items-center gap-2 bg-white/85 border border-white/90 px-4 py-3 rounded-2xl backdrop-blur-md shadow-glass">
+                    <Loader2 className="w-6 h-6 text-accent-500 animate-spin" />
+                    <p className="text-xs font-semibold text-ink">Reconnecting video...</p>
                   </div>
                 ) : callState === 'partner_disconnected' ? (
-                  <div className="space-y-2 max-w-xs">
-                    <p className="text-sm font-semibold text-white/95">Stranger Disconnected</p>
-                    <p className="text-xs text-white/75">Press Next or Start (Esc) to meet someone new.</p>
+                  <div className="space-y-2 max-w-xs px-5 py-4 rounded-2xl bg-white/75 backdrop-blur-md border border-white/85 shadow-glass-sm">
+                    <p className="text-sm font-bold text-ink">Stranger Disconnected</p>
+                    <p className="text-xs text-ink-secondary">Press Next or Start (Esc) to meet someone new.</p>
                   </div>
                 ) : (
-                  <div className="space-y-1.5 max-w-xs">
-                    <p className="font-display text-base font-semibold text-white/95">Stranger Camera</p>
-                    <p className="text-xs text-white/70">
-                      Click <span className="font-semibold text-white">Start (Esc)</span> to begin live random video chat.
+                  <div className="space-y-1.5 max-w-xs px-5 py-4 rounded-2xl bg-white/70 backdrop-blur-md border border-white/85 shadow-glass-sm">
+                    <p className="font-display text-base font-bold text-ink">Stranger Camera</p>
+                    <p className="text-xs text-ink-secondary">
+                      Click <span className="font-semibold text-accent-600">Start (Esc)</span> to begin live random video chat.
                     </p>
                   </div>
                 )}
@@ -863,17 +863,17 @@ export function VideoChatPage() {
 
             {/* Top-left Status & Partner Metadata Pill */}
             <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5 z-10">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md text-white text-xs font-medium border border-white/15">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/80 backdrop-blur-md text-ink text-xs font-semibold border border-white/85 shadow-glass-sm">
                 <span
                   className={cn(
                     'w-2 h-2 rounded-full',
                     callState === 'connected'
-                      ? 'bg-emerald-400'
+                      ? 'bg-emerald-500'
                       : callState === 'reconnecting'
-                        ? 'bg-amber-400 animate-pulse'
+                        ? 'bg-amber-500 animate-pulse'
                         : callState === 'queued' || callState === 'connecting_peer'
-                          ? 'bg-accent-400 animate-ping'
-                          : 'bg-zinc-400'
+                          ? 'bg-accent-500 animate-ping'
+                          : 'bg-ink-muted'
                   )}
                 />
                 {callState === 'connected'
@@ -888,25 +888,25 @@ export function VideoChatPage() {
               </span>
 
               {partner?.premiumBadge && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-600/90 text-white text-[11px] font-semibold">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-accent-500 text-white text-[11px] font-semibold shadow-accent-soft">
                   <Sparkles className="w-3 h-3" /> Plus
                 </span>
               )}
 
               {partner?.country && (
-                <span className="px-2 py-0.5 rounded-full bg-black/45 backdrop-blur-md text-white/90 text-[11px]">
+                <span className="px-2.5 py-0.5 rounded-full bg-white/80 backdrop-blur-md border border-white/85 text-ink text-[11px] font-medium shadow-glass-sm">
                   {partner.country}
                 </span>
               )}
             </div>
 
             {/* Bottom-left subtle RandomVibz Watermark */}
-            <div className="absolute bottom-3 left-3 z-10 pointer-events-none select-none flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/35 backdrop-blur-sm border border-white/10">
-              <div className="w-5 h-5 rounded-md bg-gradient-to-br from-accent-500 to-accent-700 flex items-center justify-center text-white text-[10px] font-bold">
+            <div className="absolute bottom-3 left-3 z-10 pointer-events-none select-none flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/80 backdrop-blur-md border border-white/85 shadow-glass-sm">
+              <div className="w-5 h-5 rounded-lg bg-gradient-to-br from-accent-500 to-accent-600 flex items-center justify-center text-white text-[10px] font-bold shadow-xs">
                 RV
               </div>
-              <span className="font-display font-bold text-xs tracking-tight text-white/95">
-                randomvibz<span className="text-white/60 font-normal">.com</span>
+              <span className="font-display font-bold text-xs tracking-tight text-ink">
+                randomvibz<span className="text-ink-secondary font-normal">.com</span>
               </span>
             </div>
 
@@ -917,7 +917,7 @@ export function VideoChatPage() {
                   type="button"
                   onClick={handleBlockPartner}
                   title="Block User"
-                  className="p-2 rounded-xl bg-black/45 hover:bg-rose-600/90 text-white/90 hover:text-white backdrop-blur-md border border-white/15 transition-colors"
+                  className="p-2 rounded-xl bg-white/85 hover:bg-rose-500 text-ink hover:text-white backdrop-blur-md border border-white/85 shadow-glass-sm transition-colors"
                 >
                   <Ban className="w-4 h-4" />
                 </button>
@@ -925,7 +925,7 @@ export function VideoChatPage() {
                   type="button"
                   onClick={() => setReportModalOpen(true)}
                   title="Report Stranger"
-                  className="p-2 rounded-xl bg-black/45 hover:bg-amber-600/90 text-white/90 hover:text-white backdrop-blur-md border border-white/15 transition-colors"
+                  className="p-2 rounded-xl bg-white/85 hover:bg-amber-500 text-ink hover:text-white backdrop-blur-md border border-white/85 shadow-glass-sm transition-colors"
                 >
                   <Flag className="w-4 h-4" />
                 </button>
@@ -933,8 +933,8 @@ export function VideoChatPage() {
             )}
           </div>
 
-          {/* Local Camera Preview Feed */}
-          <div className="relative rounded-2xl overflow-hidden bg-[#1D1D20] border border-white/50 shadow-glass-md flex items-center justify-center">
+          {/* Local Camera Preview Feed (Soft Glass 3D Cream Frame) */}
+          <div className="relative rounded-3xl overflow-hidden bg-cream/85 backdrop-blur-xl border border-white/85 shadow-glass-lg flex items-center justify-center">
             <video
               ref={localVideoRef}
               autoPlay
@@ -948,41 +948,41 @@ export function VideoChatPage() {
 
             {/* Camera Off or Permission Prompt Fallback */}
             {(!mediaReady || !isCamOn) && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-white bg-gradient-to-br from-[#232327] to-[#17171A]">
+              <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-ink bg-gradient-to-br from-white/90 via-cream to-accent-50/75">
                 {mediaError ? (
-                  <div className="max-w-xs space-y-3">
-                    <ShieldAlert className="w-8 h-8 text-amber-400 mx-auto" />
-                    <p className="text-xs text-white/85 leading-relaxed">{mediaError}</p>
+                  <div className="max-w-xs space-y-3 px-4 py-3 rounded-2xl bg-white/80 backdrop-blur-md border border-white/85 shadow-glass-sm">
+                    <ShieldAlert className="w-8 h-8 text-accent-600 mx-auto" />
+                    <p className="text-xs text-ink-secondary leading-relaxed">{mediaError}</p>
                     <button
                       type="button"
                       onClick={() => void requestMedia(selectedVideoId || undefined, selectedAudioId || undefined)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white text-ink text-xs font-semibold shadow-sm hover:bg-cream-100"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent-500 hover:bg-accent-600 text-white text-xs font-semibold shadow-accent-soft transition-all"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       Enable Camera &amp; Mic
                     </button>
                   </div>
                 ) : !isCamOn ? (
-                  <div className="space-y-1.5">
-                    <VideoOff className="w-7 h-7 text-white/60 mx-auto" />
-                    <p className="text-xs text-white/70 font-medium">Your camera is paused</p>
+                  <div className="space-y-1.5 px-4 py-3 rounded-2xl bg-white/75 backdrop-blur-md border border-white/85 shadow-glass-sm">
+                    <VideoOff className="w-7 h-7 text-ink-secondary mx-auto" />
+                    <p className="text-xs text-ink font-medium">Your camera is paused</p>
                   </div>
                 ) : (
-                  <div className="space-y-2">
-                    <Loader2 className="w-6 h-6 text-accent-300 animate-spin mx-auto" />
-                    <p className="text-xs text-white/70">Initializing camera preview...</p>
+                  <div className="space-y-2 px-4 py-3 rounded-2xl bg-white/75 backdrop-blur-md border border-white/85 shadow-glass-sm">
+                    <Loader2 className="w-6 h-6 text-accent-500 animate-spin mx-auto" />
+                    <p className="text-xs text-ink-secondary">Initializing camera preview...</p>
                   </div>
                 )}
               </div>
             )}
 
-            {/* Centered-bottom Device Controls & Selectors matching Umingle/Omegle Local Frame */}
-            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1 w-[94%] max-w-[270px]">
+            {/* Centered-bottom Frosted Glass Device Controls & Selectors */}
+            <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1 w-[94%] max-w-[290px]">
               <div className="flex flex-wrap items-center justify-center gap-1.5">
                 <button
                   type="button"
                   onClick={flipCamera}
-                  className="px-3 py-1.5 rounded-lg bg-white/95 hover:bg-white text-ink text-xs font-semibold shadow-sm transition-colors"
+                  className="px-3 py-1.5 rounded-xl bg-white/90 backdrop-blur-md hover:bg-white text-ink text-xs font-semibold border border-white/90 shadow-glass-sm transition-all"
                 >
                   Flip Camera
                 </button>
@@ -991,10 +991,10 @@ export function VideoChatPage() {
                   onClick={toggleMic}
                   aria-label={isMicOn ? 'Mute microphone' : 'Unmute microphone'}
                   className={cn(
-                    'p-1.5 rounded-lg shadow-sm border transition-colors',
+                    'p-1.5 rounded-xl backdrop-blur-md shadow-glass-sm border transition-all',
                     isMicOn
-                      ? 'bg-white/95 hover:bg-white text-ink border-white/60'
-                      : 'bg-rose-600 text-white border-rose-500'
+                      ? 'bg-white/90 hover:bg-white text-ink border-white/90'
+                      : 'bg-rose-500 text-white border-rose-400'
                   )}
                 >
                   {isMicOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
@@ -1004,10 +1004,10 @@ export function VideoChatPage() {
                   onClick={toggleCam}
                   aria-label={isCamOn ? 'Turn off camera' : 'Turn on camera'}
                   className={cn(
-                    'p-1.5 rounded-lg shadow-sm border transition-colors',
+                    'p-1.5 rounded-xl backdrop-blur-md shadow-glass-sm border transition-all',
                     isCamOn
-                      ? 'bg-white/95 hover:bg-white text-ink border-white/60'
-                      : 'bg-rose-600 text-white border-rose-500'
+                      ? 'bg-white/90 hover:bg-white text-ink border-white/90'
+                      : 'bg-rose-500 text-white border-rose-400'
                   )}
                 >
                   {isCamOn ? <VideoIcon className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
@@ -1022,7 +1022,7 @@ export function VideoChatPage() {
                     setSelectedVideoId(e.target.value);
                     void requestMedia(e.target.value, selectedAudioId || undefined);
                   }}
-                  className="w-full max-w-[210px] px-2.5 py-1 rounded-md bg-white/95 text-ink text-[11px] font-medium border border-black/10 truncate shadow-sm focus:outline-none"
+                  className="w-full max-w-[240px] px-2.5 py-1 rounded-lg bg-white/90 backdrop-blur-md text-ink text-[11px] font-medium border border-white/90 truncate shadow-glass-sm focus:outline-none"
                 >
                   {videoDevices.map((d, idx) => (
                     <option key={d.deviceId || idx} value={d.deviceId}>
@@ -1040,7 +1040,7 @@ export function VideoChatPage() {
                     setSelectedAudioId(e.target.value);
                     void requestMedia(selectedVideoId || undefined, e.target.value);
                   }}
-                  className="w-full max-w-[235px] px-2.5 py-1 rounded-md bg-white/95 text-ink text-[11px] font-medium border border-black/10 truncate shadow-sm focus:outline-none"
+                  className="w-full max-w-[272px] px-2.5 py-1 rounded-lg bg-white/90 backdrop-blur-md text-ink text-[11px] font-medium border border-white/90 truncate shadow-glass-sm focus:outline-none"
                 >
                   {audioDevices.map((d, idx) => (
                     <option key={d.deviceId || idx} value={d.deviceId}>
@@ -1053,10 +1053,10 @@ export function VideoChatPage() {
           </div>
         </div>
 
-        {/* RIGHT COLUMN: White Glass Live Chat, Rules & Start/Next/Stop Controls */}
-        <div className="relative flex flex-col rounded-2xl bg-white/85 backdrop-blur-xl border border-white shadow-glass-md overflow-hidden min-h-[420px] lg:min-h-0 lg:h-full">
+        {/* RIGHT COLUMN: Frosted White Glass Live Chat, Rules & Start/Next/Stop Controls */}
+        <div className="relative flex flex-col rounded-3xl bg-white/80 backdrop-blur-2xl border border-white/85 shadow-glass-lg overflow-hidden min-h-[420px] lg:min-h-0 lg:h-full">
           {/* Status + 18+ Safety Guidelines Header */}
-          <div className="p-4 sm:p-5 border-b border-surface-border bg-white/70 space-y-2.5 shrink-0">
+          <div className="p-4 sm:p-5 border-b border-white/80 bg-cream/75 space-y-2.5 shrink-0">
             <p
               className={cn(
                 'text-sm sm:text-base font-display font-bold tracking-tight',
@@ -1066,10 +1066,10 @@ export function VideoChatPage() {
               {statusHeadline}
             </p>
 
-            {/* 18+ Community Rules Block (shown cleanly before/during session) */}
+            {/* 18+ Community Rules Block */}
             <div className="space-y-1 text-xs sm:text-[13px] text-ink">
               <div className="flex items-center gap-2 font-bold text-accent-700">
-                <span className="px-1.5 py-0.5 rounded bg-accent-600 text-white text-[11px] font-extrabold leading-none">
+                <span className="px-1.5 py-0.5 rounded-md bg-accent-500 text-white text-[11px] font-extrabold leading-none shadow-xs">
                   18+
                 </span>
                 <span>You must be 18 or older</span>
@@ -1082,17 +1082,17 @@ export function VideoChatPage() {
 
             {/* Direct-Entry Inline 18+ Gate when opened without passing through / */}
             {(!isAuthenticated || !user?.isAdult) && (
-              <div className="pt-2 border-t border-surface-border/70 flex flex-wrap items-center justify-between gap-2">
+              <div className="pt-2 border-t border-white/80 flex flex-wrap items-center justify-between gap-2">
                 <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
                   <input
                     type="checkbox"
                     checked={guestAdultChecked}
                     onChange={(e) => setGuestAdultChecked(e.target.checked)}
-                    className="rounded border-surface-border text-accent-600 focus:ring-accent-500"
+                    className="rounded border-border-subtle text-accent-500 focus:ring-accent-500"
                   />
                   <span>
                     I confirm I am 18+ and accept the{' '}
-                    <Link to="/terms" className="underline text-accent-700">
+                    <Link to="/terms" className="underline text-accent-600 font-semibold">
                       Terms
                     </Link>
                   </span>
@@ -1104,7 +1104,7 @@ export function VideoChatPage() {
             )}
 
             {wsError && isAuthenticated && user?.isAdult && (
-              <div className="flex items-center justify-between gap-2 text-xs text-rose-600 bg-rose-50 px-3 py-2 rounded-xl border border-rose-200">
+              <div className="flex items-center justify-between gap-2 text-xs text-rose-600 bg-rose-50/90 px-3 py-2 rounded-xl border border-rose-200">
                 <span>{wsError}</span>
                 <button
                   type="button"
@@ -1118,7 +1118,7 @@ export function VideoChatPage() {
           </div>
 
           {/* Middle Live Side-by-Side Text Chat Feed */}
-          <div ref={feedContainerRef} className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-cream-50/40">
+          <div ref={feedContainerRef} className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-cream/40">
             {messages.length === 0 ? (
               <div className="h-full flex items-center justify-center text-center px-4">
                 <p className="text-xs text-ink-muted max-w-xs">
@@ -1132,7 +1132,7 @@ export function VideoChatPage() {
                 if (msg.isSystem || msg.senderId === 'system') {
                   return (
                     <div key={msg.id} className="text-center py-1">
-                      <span className="inline-block px-3 py-1 rounded-full bg-white/80 border border-surface-border text-[11px] font-medium text-ink-secondary">
+                      <span className="inline-block px-3 py-1 rounded-full bg-cream/95 border border-white/85 shadow-glass-sm text-[11px] font-medium text-ink-secondary">
                         {msg.content}
                       </span>
                     </div>
@@ -1143,20 +1143,22 @@ export function VideoChatPage() {
                   <div
                     key={msg.id}
                     className={cn(
-                      'text-sm leading-snug break-words',
-                      isMine ? 'text-ink' : 'text-ink'
+                      'px-3.5 py-2 rounded-2xl text-sm leading-snug break-words shadow-glass-sm max-w-[88%]',
+                      isMine
+                        ? 'ml-auto bg-gradient-to-br from-accent-500 to-accent-600 text-white rounded-br-sm'
+                        : 'mr-auto bg-cream/95 border border-white/90 text-ink rounded-bl-sm'
                     )}
                   >
                     <span
                       className={cn(
-                        'font-bold mr-1.5',
-                        isMine ? 'text-accent-700' : 'text-rose-600'
+                        'font-bold mr-1.5 text-xs',
+                        isMine ? 'text-white/90' : 'text-accent-600'
                       )}
                     >
-                      {isMine ? 'You:' : 'Stranger:'}
+                      {isMine ? 'You' : 'Stranger'}
                     </span>
-                    <span className="text-ink">{msg.content}</span>
-                    <span className="ml-2 text-[10px] text-ink-muted">
+                    <span>{msg.content}</span>
+                    <span className={cn('ml-2 text-[10px]', isMine ? 'text-white/75' : 'text-ink-muted')}>
                       {new Date(msg.createdAt).toLocaleTimeString([], {
                         hour: '2-digit',
                         minute: '2-digit',
@@ -1170,10 +1172,10 @@ export function VideoChatPage() {
 
           {/* Expandable Smart Match (Language + Interest Tags) Popover */}
           {filterOpen && (
-            <div className="mx-3 mb-2 p-3.5 rounded-2xl bg-white/95 backdrop-blur-xl border border-surface-border shadow-glass-md space-y-3 z-20">
+            <div className="mx-3 mb-2 p-3.5 rounded-2xl bg-white/90 backdrop-blur-2xl border border-white/90 shadow-glass-md space-y-3 z-20">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-display font-bold text-ink flex items-center gap-1.5">
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-accent-600" />
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-accent-500" />
                   Matching Preferences
                 </span>
                 <button
@@ -1191,7 +1193,7 @@ export function VideoChatPage() {
                   <select
                     value={language}
                     onChange={(e) => setLanguage(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-xl bg-cream-50 border border-surface-border text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent-500"
+                    className="w-full px-2.5 py-1.5 rounded-xl bg-cream border border-white/90 shadow-glass-sm text-xs text-ink focus:outline-none focus:ring-2 focus:ring-accent-500/30"
                   >
                     {LANGUAGE_OPTIONS.map((opt) => (
                       <option key={opt.code || 'any'} value={opt.code}>
@@ -1210,7 +1212,7 @@ export function VideoChatPage() {
                       onChange={(e) => setTagDraft(e.target.value)}
                       onKeyDown={handleTagKeyDown}
                       placeholder="e.g. telugu, music"
-                      className="w-full px-2.5 py-1.5 rounded-xl bg-cream-50 border border-surface-border text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent-500"
+                      className="w-full px-2.5 py-1.5 rounded-xl bg-cream border border-white/90 shadow-glass-sm text-xs text-ink focus:outline-none focus:ring-2 focus:ring-accent-500/30"
                     />
                     <button
                       type="button"
@@ -1218,7 +1220,7 @@ export function VideoChatPage() {
                         addInterest(tagDraft);
                         setTagDraft('');
                       }}
-                      className="px-2.5 py-1.5 rounded-xl bg-accent-600 text-white text-xs font-semibold shrink-0"
+                      className="px-2.5 py-1.5 rounded-xl bg-accent-500 hover:bg-accent-600 text-white text-xs font-semibold shadow-accent-soft shrink-0"
                     >
                       Add
                     </button>
@@ -1231,7 +1233,7 @@ export function VideoChatPage() {
                   {interests.map((tag) => (
                     <span
                       key={tag}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent-100 text-accent-700 text-[11px] font-semibold"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-accent-100 text-accent-700 text-[11px] font-semibold"
                     >
                       {tag}
                       <button
@@ -1252,7 +1254,7 @@ export function VideoChatPage() {
                     type="checkbox"
                     checked={girlsOnly}
                     onChange={(e) => setGirlsOnly(e.target.checked)}
-                    className="rounded border-surface-border text-accent-600 focus:ring-accent-500"
+                    className="rounded border-border-subtle text-accent-500 focus:ring-accent-500"
                   />
                   <span>Girls-only matching preference (Plus)</span>
                 </label>
@@ -1261,15 +1263,15 @@ export function VideoChatPage() {
           )}
 
           {/* Bottom Filter Pills + [ Start/Next/Stop (Esc) ] + Inline Chat Input */}
-          <div className="p-3 bg-white/90 border-t border-surface-border space-y-2.5 shrink-0">
+          <div className="p-3 bg-white/80 backdrop-blur-xl border-t border-white/85 space-y-2.5 shrink-0">
             {/* Smart Match + Get Plus Pill Row */}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setFilterOpen((o) => !o)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-cream-100 hover:bg-cream-200 border border-surface-border text-xs font-semibold text-ink transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-cream/95 hover:bg-white border border-white/90 shadow-glass-sm text-xs font-semibold text-ink transition-all"
               >
-                <Globe className="w-3.5 h-3.5 text-accent-600" />
+                <Globe className="w-3.5 h-3.5 text-accent-500" />
                 <span>{currentLangLabel}</span>
                 {interests.length > 0 && (
                   <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-accent-100 text-accent-700 text-[10px]">
@@ -1281,7 +1283,7 @@ export function VideoChatPage() {
               {!user?.isPremium ? (
                 <Link
                   to="/membership"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-accent-600 to-accent-500 text-white text-xs font-bold shadow-sm hover:opacity-95 transition-opacity"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-b from-accent-500 to-accent-600 text-white text-xs font-bold shadow-accent-soft hover:from-accent-600 hover:to-accent-700 transition-all"
                 >
                   <Zap className="w-3.5 h-3.5 fill-current" />
                   <span>Get Plus</span>
@@ -1311,12 +1313,12 @@ export function VideoChatPage() {
                 disabled={isStartingGuest}
                 onClick={handlePrimaryEscAction}
                 className={cn(
-                  'min-w-[84px] sm:min-w-[96px] px-3.5 py-2.5 rounded-xl flex flex-col items-center justify-center leading-tight font-display font-bold shadow-sm transition-all shrink-0 disabled:opacity-60',
+                  'min-w-[84px] sm:min-w-[96px] px-3.5 py-2.5 rounded-2xl flex flex-col items-center justify-center leading-tight font-display font-bold transition-all shrink-0 disabled:opacity-60',
                   callState === 'connected' || callState === 'reconnecting'
-                    ? 'bg-gradient-to-br from-accent-600 to-accent-500 text-white hover:opacity-95'
+                    ? 'bg-gradient-to-b from-accent-500 to-accent-600 text-white shadow-accent-soft hover:from-accent-600 hover:to-accent-700'
                     : callState === 'queued' || callState === 'connecting_peer' || callState === 'connecting_ws'
-                      ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                      : 'bg-gradient-to-br from-accent-600 to-accent-500 text-white hover:opacity-95'
+                      ? 'bg-rose-500 hover:bg-rose-600 text-white shadow-glass-sm'
+                      : 'bg-gradient-to-b from-accent-500 to-accent-600 text-white shadow-accent-soft hover:from-accent-600 hover:to-accent-700'
                 )}
               >
                 {isStartingGuest ? (
@@ -1340,12 +1342,12 @@ export function VideoChatPage() {
                         </>
                       )}
                     </span>
-                    <span className="text-[10px] font-normal opacity-80">Esc</span>
+                    <span className="text-[10px] font-normal opacity-85">Esc</span>
                   </>
                 )}
               </button>
 
-              <div className="flex-1 flex items-center gap-1.5 px-3 rounded-xl bg-cream-50/90 border border-surface-border focus-within:border-accent-500 focus-within:bg-white transition-colors">
+              <div className="flex-1 flex items-center gap-1.5 px-3.5 rounded-2xl bg-cream/95 border border-white/90 shadow-glass-sm focus-within:border-accent-400 focus-within:bg-white transition-all">
                 <input
                   type="text"
                   value={messageInput}
@@ -1363,7 +1365,7 @@ export function VideoChatPage() {
                   type="submit"
                   disabled={callState !== 'connected' || !messageInput.trim()}
                   aria-label="Send message"
-                  className="p-2 rounded-lg text-accent-600 hover:bg-accent-50 disabled:opacity-40 disabled:hover:bg-transparent transition-colors shrink-0"
+                  className="p-2 rounded-xl text-accent-600 hover:bg-accent-50 disabled:opacity-40 disabled:hover:bg-transparent transition-colors shrink-0"
                 >
                   <Send className="w-4 h-4" />
                 </button>

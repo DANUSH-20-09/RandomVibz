@@ -5,16 +5,16 @@
 @layer base {
   :root {
     --rv-bg: #E5E5E3;
-    --rv-cream: #F4F1EB;
+    --rv-cream: #F8F7F3;
     --rv-surface: #FFFFFF;
-    --rv-surface-secondary: #F8F8F6;
-    --rv-ink: #252525;
-    --rv-ink-secondary: #777777;
-    --rv-accent: #8B75D7;
-    --rv-accent-hover: #745BC4;
-    --rv-border: #E4E4E2;
-    --rv-glass-bg: rgba(255, 255, 255, 0.72);
-    --rv-glass-strong: rgba(255, 255, 255, 0.86);
+    --rv-surface-secondary: #F8F7F3;
+    --rv-ink: #292929;
+    --rv-ink-secondary: #6B6B68;
+    --rv-accent: #8B79D9;
+    --rv-accent-hover: #7663C9;
+    --rv-border: rgba(255, 255, 255, 0.72);
+    --rv-glass-bg: rgba(255, 255, 255, 0.74);
+    --rv-glass-strong: rgba(255, 255, 255, 0.84);
   }
 
   * {
@@ -30,9 +30,9 @@
   body {
     background-color: var(--rv-bg);
     background-image:
-      radial-gradient(1100px circle at 10% 6%, rgba(244, 241, 235, 0.95), transparent 58%),
-      radial-gradient(880px circle at 88% 16%, rgba(139, 117, 215, 0.11), transparent 52%),
-      radial-gradient(960px circle at 50% 96%, rgba(255, 255, 255, 0.55), transparent 60%);
+      radial-gradient(1100px circle at 10% 6%, rgba(248, 247, 243, 0.94), transparent 58%),
+      radial-gradient(880px circle at 88% 16%, rgba(139, 121, 217, 0.11), transparent 52%),
+      radial-gradient(960px circle at 50% 96%, rgba(255, 255, 255, 0.62), transparent 60%);
     background-attachment: fixed;
     color: var(--rv-ink);
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -47,7 +47,7 @@
   }
 
   ::selection {
-    background-color: rgba(139, 117, 215, 0.22);
+    background-color: rgba(139, 121, 217, 0.22);
     color: var(--rv-ink);
   }
 
@@ -67,42 +67,44 @@
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: #8B75D7;
+    background: #8B79D9;
   }
 }
 
 @layer components {
-  /* Translucent 3D White Glass Surfaces */
+  /* Translucent 3D Frosted White Glass Panels */
   .glass {
-    background: rgba(255, 255, 255, 0.72);
-    backdrop-filter: blur(18px) saturate(160%);
-    -webkit-backdrop-filter: blur(18px) saturate(160%);
-    border: 1px solid rgba(255, 255, 255, 0.82);
+    background: rgba(255, 255, 255, 0.74);
+    backdrop-filter: blur(20px) saturate(165%);
+    -webkit-backdrop-filter: blur(20px) saturate(165%);
+    border: 1px solid rgba(255, 255, 255, 0.78);
     box-shadow:
-      0 12px 36px -8px rgba(37, 37, 37, 0.09),
-      0 2px 8px rgba(37, 37, 37, 0.04),
-      inset 0 1px 0 rgba(255, 255, 255, 0.92);
+      0 14px 36px -8px rgba(41, 41, 41, 0.09),
+      0 4px 12px rgba(41, 41, 41, 0.04),
+      inset 0 1.5px 0 rgba(255, 255, 255, 0.94);
   }
 
   .glass-strong {
-    background: rgba(255, 255, 255, 0.86);
-    backdrop-filter: blur(24px) saturate(170%);
-    -webkit-backdrop-filter: blur(24px) saturate(170%);
-    border: 1px solid rgba(228, 228, 226, 0.95);
+    background: rgba(255, 255, 255, 0.84);
+    backdrop-filter: blur(26px) saturate(175%);
+    -webkit-backdrop-filter: blur(26px) saturate(175%);
+    border: 1px solid rgba(255, 255, 255, 0.88);
     box-shadow:
-      0 20px 50px -12px rgba(37, 37, 37, 0.12),
-      0 4px 14px rgba(139, 117, 215, 0.08),
+      0 22px 54px -12px rgba(41, 41, 41, 0.12),
+      0 6px 18px rgba(139, 121, 217, 0.09),
       inset 0 1.5px 0 rgba(255, 255, 255, 0.96);
   }
 
+  /* Cream White #F8F7F3 3D Floating Cards */
   .glass-cream {
-    background: rgba(244, 241, 235, 0.82);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    border: 1px solid rgba(228, 228, 226, 0.9);
+    background: rgba(248, 247, 243, 0.88);
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    border: 1px solid rgba(255, 255, 255, 0.82);
     box-shadow:
-      0 10px 30px -8px rgba(37, 37, 37, 0.07),
-      inset 0 1px 0 rgba(255, 255, 255, 0.78);
+      0 12px 32px -8px rgba(41, 41, 41, 0.08),
+      0 2px 8px rgba(41, 41, 41, 0.03),
+      inset 0 1px 0 rgba(255, 255, 255, 0.9);
   }
 
   .glass-card-3d {
@@ -120,11 +122,11 @@
   }
 
   .btn-secondary {
-    @apply btn bg-white/85 backdrop-blur-md text-ink px-6 py-3 border border-border shadow-glass-sm hover:bg-white hover:border-accent-300 hover:-translate-y-0.5 active:translate-y-0;
+    @apply btn bg-cream/90 backdrop-blur-md text-ink px-6 py-3 border border-white/85 shadow-glass-sm hover:bg-white hover:border-accent-300 hover:-translate-y-0.5 active:translate-y-0;
   }
 
   .btn-ghost {
-    @apply btn bg-transparent text-ink-secondary px-4 py-2 hover:bg-white/60 hover:text-ink active:scale-[0.99];
+    @apply btn bg-transparent text-ink-secondary px-4 py-2 hover:bg-white/65 hover:text-ink active:scale-[0.99];
   }
 
   .btn-danger {
@@ -142,7 +144,7 @@
 
   /* Input variants */
   .input {
-    @apply w-full bg-white/85 backdrop-blur-sm border border-border text-ink placeholder:text-ink-secondary/70 rounded-2xl px-4 py-3 shadow-sm transition-all duration-200 focus:outline-none focus:bg-white focus:border-accent-500 focus:ring-4 focus:ring-accent-500/15;
+    @apply w-full bg-white/80 backdrop-blur-md border border-white/85 text-ink placeholder:text-ink-secondary/70 rounded-2xl px-4 py-3 shadow-glass-sm transition-all duration-200 focus:outline-none focus:bg-white focus:border-accent-500 focus:ring-4 focus:ring-accent-500/15;
   }
 
   .input-error {
@@ -167,9 +169,9 @@
     @apply flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 relative z-10;
   }
 
-  /* Video call surface (kept visually clean & zero heavy 3D interference) */
+  /* Soft Glass video call surface (light Cream White + frosted frame) */
   .video-container {
-    @apply relative w-full h-full bg-[#18181B] rounded-3xl overflow-hidden border border-white/60 shadow-glass-lg;
+    @apply relative w-full h-full bg-cream/85 backdrop-blur-xl rounded-3xl overflow-hidden border border-white/85 shadow-glass-lg;
   }
 
   .video-element {
@@ -182,7 +184,7 @@
 
   /* Text chat bubbles */
   .chat-message {
-    @apply max-w-[78%] px-4 py-2.5 rounded-2xl animate-slide-up shadow-sm;
+    @apply max-w-[78%] px-4 py-2.5 rounded-2xl animate-slide-up shadow-glass-sm;
   }
 
   .chat-message-own {
@@ -190,7 +192,7 @@
   }
 
   .chat-message-other {
-    @apply chat-message bg-surface-secondary border border-border text-ink rounded-bl-md self-start;
+    @apply chat-message bg-cream/95 border border-white/85 text-ink rounded-bl-md self-start;
   }
 }
 

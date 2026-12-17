@@ -97,7 +97,7 @@ export function Navbar() {
           <div className="hidden md:flex items-center gap-2.5">
             <span
               title="Real active WebSocket connections"
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 border border-border text-xs font-semibold text-emerald-700 shadow-sm"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-cream/90 backdrop-blur-md border border-white/85 text-xs font-semibold text-emerald-700 shadow-glass-sm"
             >
               <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
               <span>{onlineData?.onlineUsers ?? 0} online</span>
@@ -110,7 +110,7 @@ export function Navbar() {
                   onClick={() => setUserMenuOpen((prev) => !prev)}
                   aria-expanded={userMenuOpen}
                   aria-haspopup="menu"
-                  className="flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-2xl bg-white/85 hover:bg-white border border-border shadow-sm transition-all"
+                  className="flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-2xl bg-cream/90 hover:bg-white border border-white/85 shadow-glass-sm transition-all"
                 >
                   {user?.avatarUrl ? (
                     <img
@@ -132,7 +132,7 @@ export function Navbar() {
                 {userMenuOpen && (
                   <div
                     role="menu"
-                    className="absolute right-0 mt-2 w-56 glass-strong rounded-2xl p-2 shadow-glass-lg border border-border z-50"
+                    className="absolute right-0 mt-2 w-56 glass-strong rounded-2xl p-2 shadow-glass-lg border border-white/85 z-50"
                   >
                     <Link
                       to="/dashboard"
@@ -206,14 +206,14 @@ export function Navbar() {
 
           {/* Mobile Right Status & Menu Button */}
           <div className="md:hidden flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/85 border border-border text-[11px] font-semibold text-emerald-700">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cream/90 border border-white/85 shadow-glass-sm text-[11px] font-semibold text-emerald-700">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
               <span>{onlineData?.onlineUsers ?? 0}</span>
             </span>
 
             <button
               type="button"
-              className="p-2.5 rounded-2xl bg-white/75 border border-border text-ink hover:bg-white transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
+              className="p-2.5 rounded-2xl bg-cream/85 border border-white/85 shadow-glass-sm text-ink hover:bg-white transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
               onClick={() => setMobileOpen((prev) => !prev)}
               aria-expanded={mobileOpen}
               aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}

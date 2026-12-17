@@ -444,9 +444,9 @@ export function TextChatPage() {
 
   return (
     <PageTransition className="flex-1 min-h-0 flex flex-col w-full max-w-5xl mx-auto px-3 sm:px-6 pb-2">
-      <div className="flex-1 min-h-0 flex flex-col rounded-2xl bg-white/85 backdrop-blur-xl border border-white shadow-glass-md overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col rounded-3xl bg-white/80 backdrop-blur-2xl border border-white/85 shadow-glass-lg overflow-hidden">
         {/* Header Bar: Connection Status, Rules, Safety Actions */}
-        <div className="p-4 sm:p-5 border-b border-surface-border bg-white/75 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="p-4 sm:p-5 border-b border-white/80 bg-cream/75 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-accent-600" />
@@ -494,17 +494,17 @@ export function TextChatPage() {
 
         {/* Direct-Entry Inline 18+ Gate when opened without passing through / */}
         {(!isAuthenticated || !user?.isAdult) && (
-          <div className="px-4 py-2.5 bg-cream-50 border-b border-surface-border flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="px-4 py-2.5 bg-cream/85 border-b border-white/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
               <input
                 type="checkbox"
                 checked={guestAdultChecked}
                 onChange={(e) => setGuestAdultChecked(e.target.checked)}
-                className="rounded border-surface-border text-accent-600 focus:ring-accent-500"
+                className="rounded border-border-subtle text-accent-500 focus:ring-accent-500"
               />
               <span>
                 I confirm I am 18 or older and accept the{' '}
-                <Link to="/terms" className="underline text-accent-700">
+                <Link to="/terms" className="underline text-accent-600 font-semibold">
                   Terms &amp; Guidelines
                 </Link>
               </span>
@@ -513,7 +513,7 @@ export function TextChatPage() {
         )}
 
         {/* Messages Feed */}
-        <div ref={feedContainerRef} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5 bg-cream-50/40">
+        <div ref={feedContainerRef} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5 bg-cream/40">
           {messages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center px-4 space-y-2">
               {chatState === 'queued' || chatState === 'connecting_ws' ? (
@@ -546,7 +546,7 @@ export function TextChatPage() {
               if (msg.isSystem || msg.senderId === 'system') {
                 return (
                   <div key={msg.id} className="text-center py-1">
-                    <span className="inline-block px-3 py-1 rounded-full bg-white/85 border border-surface-border text-xs font-medium text-ink-secondary">
+                    <span className="inline-block px-3 py-1 rounded-full bg-cream/95 border border-white/90 shadow-glass-sm text-xs font-medium text-ink-secondary">
                       {msg.content}
                     </span>
                   </div>
@@ -560,10 +560,10 @@ export function TextChatPage() {
                 >
                   <div
                     className={cn(
-                      'px-3.5 py-2.5 rounded-2xl text-sm shadow-xs',
+                      'px-3.5 py-2.5 rounded-2xl text-sm shadow-glass-sm',
                       isMine
-                        ? 'bg-gradient-to-br from-accent-600 to-accent-500 text-white rounded-br-sm'
-                        : 'bg-white border border-surface-border text-ink rounded-bl-sm'
+                        ? 'bg-gradient-to-br from-accent-500 to-accent-600 text-white rounded-br-sm'
+                        : 'bg-cream/95 border border-white/90 text-ink rounded-bl-sm'
                     )}
                   >
                     {msg.content}
@@ -583,10 +583,10 @@ export function TextChatPage() {
 
         {/* Expandable Language & Interests Popover */}
         {filterOpen && (
-          <div className="mx-3 mb-2 p-3.5 rounded-2xl bg-white/95 backdrop-blur-xl border border-surface-border shadow-glass-md space-y-3 z-20">
+          <div className="mx-3 mb-2 p-3.5 rounded-2xl bg-white/90 backdrop-blur-2xl border border-white/90 shadow-glass-md space-y-3 z-20">
             <div className="flex items-center justify-between">
               <span className="text-xs font-display font-bold text-ink flex items-center gap-1.5">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-accent-600" />
+                <SlidersHorizontal className="w-3.5 h-3.5 text-accent-500" />
                 Text Match Filters
               </span>
               <button type="button" onClick={() => setFilterOpen(false)} className="text-ink-muted hover:text-ink p-0.5">
@@ -600,7 +600,7 @@ export function TextChatPage() {
                 <select
                   value={language}
                   onChange={(e) => setLanguage(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-xl bg-cream-50 border border-surface-border text-xs text-ink"
+                  className="w-full px-2.5 py-1.5 rounded-xl bg-cream border border-white/90 shadow-glass-sm text-xs text-ink"
                 >
                   {LANGUAGE_OPTIONS.map((opt) => (
                     <option key={opt.code || 'any'} value={opt.code}>
@@ -619,7 +619,7 @@ export function TextChatPage() {
                     onChange={(e) => setTagDraft(e.target.value)}
                     onKeyDown={handleTagKeyDown}
                     placeholder="e.g. telugu, movies"
-                    className="w-full px-2.5 py-1.5 rounded-xl bg-cream-50 border border-surface-border text-xs text-ink"
+                    className="w-full px-2.5 py-1.5 rounded-xl bg-cream border border-white/90 shadow-glass-sm text-xs text-ink"
                   />
                   <button
                     type="button"
@@ -627,7 +627,7 @@ export function TextChatPage() {
                       addInterest(tagDraft);
                       setTagDraft('');
                     }}
-                    className="px-2.5 py-1.5 rounded-xl bg-accent-600 text-white text-xs font-semibold shrink-0"
+                    className="px-2.5 py-1.5 rounded-xl bg-accent-500 hover:bg-accent-600 text-white text-xs font-semibold shadow-accent-soft shrink-0"
                   >
                     Add
                   </button>
@@ -661,7 +661,7 @@ export function TextChatPage() {
                   type="checkbox"
                   checked={girlsOnly}
                   onChange={(e) => setGirlsOnly(e.target.checked)}
-                  className="rounded border-surface-border text-accent-600 focus:ring-accent-500"
+                  className="rounded border-border-subtle text-accent-500 focus:ring-accent-500"
                 />
                 <span>Girls-only matching preference (Plus)</span>
               </label>
@@ -670,14 +670,14 @@ export function TextChatPage() {
         )}
 
         {/* Bottom Filter Pills + Start/Next/Stop (Esc) + Message Composer */}
-        <div className="p-3 sm:p-4 bg-white/90 border-t border-surface-border space-y-2.5 shrink-0">
+        <div className="p-3 sm:p-4 bg-white/80 backdrop-blur-xl border-t border-white/85 space-y-2.5 shrink-0">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setFilterOpen((o) => !o)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-cream-100 hover:bg-cream-200 border border-surface-border text-xs font-semibold text-ink transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-cream/95 hover:bg-white border border-white/90 shadow-glass-sm text-xs font-semibold text-ink transition-all"
             >
-              <Globe className="w-3.5 h-3.5 text-accent-600" />
+              <Globe className="w-3.5 h-3.5 text-accent-500" />
               <span>{currentLangLabel}</span>
               {interests.length > 0 && (
                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-accent-100 text-accent-700 text-[10px]">
@@ -689,7 +689,7 @@ export function TextChatPage() {
             {!user?.isPremium && (
               <Link
                 to="/membership"
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-accent-600 to-accent-500 text-white text-xs font-bold shadow-sm hover:opacity-95 transition-opacity"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-b from-accent-500 to-accent-600 text-white text-xs font-bold shadow-accent-soft hover:from-accent-600 hover:to-accent-700 transition-all"
               >
                 <Zap className="w-3.5 h-3.5 fill-current" />
                 <span>Get Plus</span>
@@ -714,10 +714,10 @@ export function TextChatPage() {
               disabled={isStartingGuest}
               onClick={handlePrimaryEscAction}
               className={cn(
-                'min-w-[88px] sm:min-w-[100px] px-3.5 py-2.5 rounded-xl flex flex-col items-center justify-center leading-tight font-display font-bold shadow-sm transition-all shrink-0 disabled:opacity-60',
+                'min-w-[88px] sm:min-w-[100px] px-3.5 py-2.5 rounded-2xl flex flex-col items-center justify-center leading-tight font-display font-bold transition-all shrink-0 disabled:opacity-60',
                 chatState === 'queued' || chatState === 'connecting_ws'
-                  ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                  : 'bg-gradient-to-br from-accent-600 to-accent-500 text-white hover:opacity-95'
+                  ? 'bg-rose-500 hover:bg-rose-600 text-white shadow-glass-sm'
+                  : 'bg-gradient-to-b from-accent-500 to-accent-600 text-white shadow-accent-soft hover:from-accent-600 hover:to-accent-700'
               )}
             >
               {isStartingGuest ? (
@@ -739,12 +739,12 @@ export function TextChatPage() {
                       </>
                     )}
                   </span>
-                  <span className="text-[10px] font-normal opacity-80">Esc</span>
+                  <span className="text-[10px] font-normal opacity-85">Esc</span>
                 </>
               )}
             </button>
 
-            <div className="flex-1 flex items-center gap-1.5 px-3 rounded-xl bg-cream-50/90 border border-surface-border focus-within:border-accent-500 focus-within:bg-white transition-colors">
+            <div className="flex-1 flex items-center gap-1.5 px-3.5 rounded-2xl bg-cream/95 border border-white/90 shadow-glass-sm focus-within:border-accent-400 focus-within:bg-white transition-all">
               <input
                 type="text"
                 value={messageInput}
