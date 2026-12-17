@@ -56,8 +56,8 @@ export function HelpPage() {
           return (
             <GlassCard key={topic.title} variant="default" interactive padding="lg" className="space-y-4">
               <div className="flex items-center gap-3">
-                <span className="w-10 h-10 rounded-2xl bg-accent-50 border border-accent-200/80 flex items-center justify-center">
-                  <Icon className="w-5 h-5 text-accent-600" />
+                <span className="w-10 h-10 rounded-2xl bg-accent-50 dark:bg-white/10 border border-accent-200/80 dark:border-white/15 flex items-center justify-center">
+                  <Icon className="w-5 h-5 text-accent-600 dark:text-indigo-300" />
                 </span>
                 <h2 className="font-display text-lg font-semibold text-ink">{topic.title}</h2>
               </div>

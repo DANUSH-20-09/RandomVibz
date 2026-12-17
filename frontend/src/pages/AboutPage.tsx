@@ -43,8 +43,8 @@ export function AboutPage() {
           const Icon = item.icon;
           return (
             <GlassCard key={item.title} variant="default" interactive padding="lg" className="space-y-3">
-              <div className="w-11 h-11 rounded-2xl bg-accent-50 border border-accent-200 flex items-center justify-center">
-                <Icon className="w-5 h-5 text-accent-600" />
+              <div className="w-11 h-11 rounded-2xl bg-accent-50 dark:bg-white/10 border border-accent-200 dark:border-white/15 flex items-center justify-center">
+                <Icon className="w-5 h-5 text-accent-600 dark:text-indigo-300" />
               </div>
               <h2 className="font-display text-xl font-semibold text-ink">{item.title}</h2>
               <p className="text-sm text-ink-secondary leading-relaxed">{item.description}</p>

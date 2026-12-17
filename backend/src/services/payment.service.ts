@@ -11,6 +11,7 @@ import {
 } from '@prisma/client';
 import { config } from '../config.js';
 import { logger } from '../utils/logger.js';
+import { computeCheckoutPricingForCountry } from './geo.service.js';
 
 export const DEFAULT_PLAN_SLUG = 'randomvibz-plus';
 
@@ -43,7 +44,13 @@ export async function getOrCreateMembershipConfig(prisma: PrismaClient) {
     plan = await prisma.membershipConfig.create({
       data: {
         slug: DEFAULT_PLAN_SLUG,
+        pricePaiseInr: 20000,
       },
+    });
+  } else if (plan.pricePaiseInr === 79900) {
+    plan = await prisma.membershipConfig.update({
+      where: { id: plan.id },
+      data: { pricePaiseInr: 20000 },
     });
   }
 
@@ -262,7 +269,8 @@ export async function activateMembershipFromVerifiedPayment(
 export async function createCheckoutForUser(
   prisma: PrismaClient,
   user: { id: string; email: string },
-  provider: PaymentProvider
+  provider: PaymentProvider,
+  countryCode = 'US'
 ) {
   const plan = await getOrCreateMembershipConfig(prisma);
 
@@ -272,6 +280,11 @@ export async function createCheckoutForUser(
       code: 'PLAN_INACTIVE',
     });
   }
+
+  // Strictly lock amount & currency on backend from verified request country
+  const lockedPricing = computeCheckoutPricingForCountry(countryCode, plan.billingIntervalDays);
+  const lockedAmount = lockedPricing.amountSmallestUnit;
+  const lockedCurrency = lockedPricing.currency;
 
   if (provider === PaymentProvider.STRIPE) {
     const stripe = getStripeClient();
@@ -289,8 +302,8 @@ export async function createCheckoutForUser(
         {
           quantity: 1,
           price_data: {
-            currency: 'usd',
-            unit_amount: plan.priceCentsUsd,
+            currency: lockedCurrency.toLowerCase(),
+            unit_amount: lockedAmount,
             product_data: {
               name: plan.name,
               description: plan.description,
@@ -301,6 +314,7 @@ export async function createCheckoutForUser(
       metadata: {
         userId: user.id,
         planSlug: plan.slug,
+        countryCode: countryCode.toUpperCase(),
       },
       success_url: `${config.FRONTEND_URL}/payment?provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${config.FRONTEND_URL}/payment?canceled=1`,
@@ -311,8 +325,8 @@ export async function createCheckoutForUser(
         userId: user.id,
         provider: PaymentProvider.STRIPE,
         providerSessionId: session.id,
-        amountCents: plan.priceCentsUsd,
-        currency: 'USD',
+        amountCents: lockedAmount,
+        currency: lockedCurrency,
         status: PaymentStatus.PENDING,
         description: `${plan.name} checkout`,
       },
@@ -322,12 +336,12 @@ export async function createCheckoutForUser(
       provider: PaymentProvider.STRIPE,
       sessionId: session.id,
       checkoutUrl: session.url,
-      amount: plan.priceCentsUsd,
-      currency: 'USD',
+      amount: lockedAmount,
+      currency: lockedCurrency,
     };
   }
 
-  // Razorpay order creation (INR)
+  // Razorpay order creation (backend-locked pricing by IP country)
   const razorpay = getRazorpayClient();
   if (!razorpay) {
     throw Object.assign(
@@ -337,12 +351,13 @@ export async function createCheckoutForUser(
   }
 
   const order = await razorpay.orders.create({
-    amount: plan.pricePaiseInr,
-    currency: 'INR',
+    amount: lockedAmount,
+    currency: lockedCurrency,
     receipt: `rv_${user.id.slice(-8)}_${Date.now()}`,
     notes: {
       userId: user.id,
       planSlug: plan.slug,
+      countryCode: countryCode.toUpperCase(),
     },
   });
 
@@ -351,8 +366,8 @@ export async function createCheckoutForUser(
       userId: user.id,
       provider: PaymentProvider.RAZORPAY,
       providerSessionId: order.id,
-      amountCents: plan.pricePaiseInr,
-      currency: 'INR',
+      amountCents: lockedAmount,
+      currency: lockedCurrency,
       status: PaymentStatus.PENDING,
       description: `${plan.name} Razorpay order`,
     },
@@ -361,8 +376,8 @@ export async function createCheckoutForUser(
   return {
     provider: PaymentProvider.RAZORPAY,
     orderId: order.id,
-    amount: plan.pricePaiseInr,
-    currency: 'INR',
+    amount: lockedAmount,
+    currency: lockedCurrency,
     keyId: config.RAZORPAY_KEY_ID,
   };
 }

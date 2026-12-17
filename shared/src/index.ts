@@ -220,6 +220,13 @@ export const GuestAuthSchema = z.object({
   }),
   language: z.string().min(2).max(5).default('en'),
   country: z.string().length(2).optional(),
+  displayName: z
+    .string()
+    .trim()
+    .min(2)
+    .max(24)
+    .regex(/^[a-zA-Z0-9 _]+$/)
+    .optional(),
 });
 
 export const ReportUserSchema = z.object({
@@ -471,4 +478,24 @@ export interface TextMessage {
   senderId: string;
   content: string;
   createdAt: string;
+}
+
+export interface GeoPricingInfo {
+  currency: 'INR' | 'USD';
+  amountSmallestUnit: number;
+  displayPrice: string;
+  localCurrencyCode: string;
+  billingIntervalDays: number;
+  primaryProvider: 'RAZORPAY' | 'STRIPE';
+  tierLabel: string;
+}
+
+export interface GeoLocationInfo {
+  countryCode: string;
+  countryName: string;
+  flag: string;
+  currency: string;
+  isIndia: boolean;
+  source: 'header' | 'geoip' | 'timezone-dev' | 'query-dev' | 'fallback';
+  pricing: GeoPricingInfo;
 }

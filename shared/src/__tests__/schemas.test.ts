@@ -75,7 +75,7 @@ describe('@randomvibz/shared schemas', () => {
     expect(
       UpdateMembershipConfigSchema.safeParse({
         priceCentsUsd: 999,
-        pricePaiseInr: 79900,
+        pricePaiseInr: 20000,
         billingIntervalDays: 30,
         girlsOnlyEnabled: true,
       }).success

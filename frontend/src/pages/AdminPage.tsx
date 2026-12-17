@@ -73,7 +73,7 @@ export function AdminPage() {
     name: 'RandomVibz Plus',
     description: '',
     priceCentsUsd: 999,
-    pricePaiseInr: 79900,
+    pricePaiseInr: 20000,
     billingIntervalDays: 30,
     girlsOnlyEnabled: true,
     enhancedVideoEnabled: true,
@@ -391,7 +391,7 @@ export function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className="label">INR Paise (₹799 = 79900)</label>
+                  <label className="label">INR Paise (₹200 = 20000)</label>
                   <input
                     type="number"
                     min={1000}

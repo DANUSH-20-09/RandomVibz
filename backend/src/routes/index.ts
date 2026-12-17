@@ -7,6 +7,7 @@ import { registerUserRoutes } from './user.routes.js';
 import { registerSafetyRoutes } from './safety.routes.js';
 import { registerMembershipRoutes } from './membership.routes.js';
 import { registerAdminRoutes } from './admin.routes.js';
+import { registerGeoRoutes } from './geo.routes.js';
 
 export async function registerRoutes(app: FastifyInstance) {
   // Public Health Check
@@ -29,6 +30,7 @@ export async function registerRoutes(app: FastifyInstance) {
   await registerSafetyRoutes(app);
   await registerMembershipRoutes(app);
   await registerAdminRoutes(app);
+  await registerGeoRoutes(app);
 
   // Active Chat Sessions Snapshot
   app.get('/api/sessions/active', { preHandler: requireAdult }, async (request) => {

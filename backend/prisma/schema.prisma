@@ -299,7 +299,7 @@ model MembershipConfig {
   name                     String   @default("RandomVibz Plus") @db.VarChar(80)
   description              String   @default("Priority profile badge, enhanced video where supported, and verified matching preferences.") @db.Text
   priceCentsUsd            Int      @default(999)
-  pricePaiseInr            Int      @default(79900)
+  pricePaiseInr            Int      @default(20000)
   currency                 String   @default("USD") @db.VarChar(3)
   billingIntervalDays      Int      @default(30)
   isActive                 Boolean  @default(true)

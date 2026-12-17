@@ -29,8 +29,8 @@ export function LoadingView({
       )}
     >
       <GlassCard variant="elevated" padding="lg" className="max-w-sm w-full text-center">
-        <div className="mx-auto mb-4 w-12 h-12 rounded-2xl bg-accent-50 border border-accent-200/80 flex items-center justify-center shadow-glass-sm">
-          <Loader2 className="w-6 h-6 text-accent-600 animate-spin" aria-hidden="true" />
+        <div className="mx-auto mb-4 w-12 h-12 rounded-2xl bg-accent-50 dark:bg-white/10 border border-accent-200/80 dark:border-white/15 flex items-center justify-center shadow-glass-sm">
+          <Loader2 className="w-6 h-6 text-accent-600 dark:text-indigo-300 animate-spin" aria-hidden="true" />
         </div>
         <p className="font-display font-semibold text-base text-ink">{label}</p>
         {sublabel && <p className="mt-1.5 text-sm text-ink-secondary">{sublabel}</p>}

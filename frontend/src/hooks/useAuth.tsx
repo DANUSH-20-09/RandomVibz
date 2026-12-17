@@ -22,6 +22,8 @@ interface AuthContextType {
   updateProfile: (data: UpdateProfileInput) => Promise<UserProfile>;
 }
 
+import { getSavedDisplayName } from '../utils/displayName';
+
 const AuthContext = createContext<AuthContextType | null>(null);
 
 const API_BASE = '/api';
@@ -86,11 +88,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
 
   const guestSessionMutation = useMutation({
-    mutationFn: (payload: GuestAuthInput) =>
-      fetchApi<ApiResponse<{ user: UserProfile; wsToken?: string }>>('/auth/guest', {
+    mutationFn: (payload: GuestAuthInput) => {
+      const savedName = payload.displayName ?? getSavedDisplayName();
+      return fetchApi<ApiResponse<{ user: UserProfile; wsToken?: string }>>('/auth/guest', {
         method: 'POST',
-        body: JSON.stringify(payload),
-      }),
+        body: JSON.stringify(savedName ? { ...payload, displayName: savedName } : payload),
+      });
+    },
     onSuccess: (res) => {
       if (res.data?.user) {
         queryClient.setQueryData(['auth', 'me'], res.data.user);

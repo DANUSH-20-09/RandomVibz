@@ -44,7 +44,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     '/api/auth/guest',
     { schema: { body: GuestAuthSchema } },
     async (request, reply) => {
-      const { language, country } = request.body;
+      const { language, country, displayName } = request.body;
 
       // Reuse existing authenticated user session cleanly if cookie is already valid
       const existingToken = request.cookies?.accessToken;
@@ -62,6 +62,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
                 termsAcceptedAt: found.termsAcceptedAt ?? new Date(),
                 language,
                 country: country ?? found.country,
+                displayName: displayName ?? found.displayName,
                 status: UserStatus.ONLINE,
                 lastActiveAt: new Date(),
               },
@@ -78,7 +79,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           data: {
             email: `guest_${guestCode}@guest.randomvibz.local`,
             username: `guest_${guestCode}`,
-            displayName: 'Stranger',
+            displayName: displayName ?? 'Stranger',
             isAdult: true,
             onboardingCompleted: true,
             termsAcceptedAt: new Date(),

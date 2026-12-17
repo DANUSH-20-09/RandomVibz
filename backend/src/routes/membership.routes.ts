@@ -16,6 +16,7 @@ import {
   activateMembershipFromVerifiedPayment,
 } from '../services/payment.service.js';
 import { logger } from '../utils/logger.js';
+import { resolveGeoFromRequest } from '../services/geo.service.js';
 
 const CheckoutBodySchema = z.object({
   provider: z.enum(['STRIPE', 'RAZORPAY']).default('STRIPE'),
@@ -36,12 +37,16 @@ const VerifyPaymentBodySchema = z.discriminatedUnion('provider', [
 
 export async function registerMembershipRoutes(app: FastifyInstance) {
   // Public plan pricing & gateway availability
-  app.get('/api/membership/plans', async () => {
+  app.get('/api/membership/plans', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
     const plan = await getOrCreateMembershipConfig(app.prisma);
+    const geo = await resolveGeoFromRequest(request, plan.billingIntervalDays);
     return {
       success: true,
       data: {
         plan,
+        geo,
+        pricing: geo.pricing,
         gateways: getPaymentGatewayAvailability(),
       },
     };
@@ -62,10 +67,12 @@ export async function registerMembershipRoutes(app: FastifyInstance) {
     },
     async (request) => {
       const userId = request.user!.sub;
+      const geo = await resolveGeoFromRequest(request);
       const checkout = await createCheckoutForUser(
         app.prisma,
         { id: userId, email: request.user!.email },
-        request.body.provider as PaymentProvider
+        request.body.provider as PaymentProvider,
+        geo.countryCode
       );
 
       return { success: true, data: checkout };

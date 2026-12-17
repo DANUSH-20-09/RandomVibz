@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { ThemeProvider } from './hooks/useTheme';
+import { GeoProvider } from './hooks/useGeoLocation';
 import { Layout } from './components/Layout';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { AdminRoute } from './components/AdminRoute';
@@ -89,7 +90,9 @@ export function App() {
     <ErrorBoundary>
       <ThemeProvider>
         <AuthProvider>
-          <AppRoutes />
+          <GeoProvider>
+            <AppRoutes />
+          </GeoProvider>
         </AuthProvider>
       </ThemeProvider>
     </ErrorBoundary>
