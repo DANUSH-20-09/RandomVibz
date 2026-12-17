@@ -22,6 +22,7 @@ interface AuthenticatedWebSocket extends WebSocket {
   user?: JwtPayload;
   activeSessionId?: string;
   activeMode?: 'text' | 'video';
+  presenceId?: string;
 }
 
 interface SavedQueuePref {
@@ -142,16 +143,99 @@ export function setupWebSocket(app: FastifyInstance) {
   const pubsub = app.pubsub;
 
   const activeConnections = new Map<string, AuthenticatedWebSocket>();
+  const presenceConnections = new Map<string, WebSocket>();
   const savedPreferences = new Map<string, SavedQueuePref>();
 
+  const computeOnlineCount = (): number => {
+    const uniqueClients = new Set<string>(presenceConnections.keys());
+    for (const [userId, ws] of activeConnections.entries()) {
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        uniqueClients.add(ws.presenceId || userId);
+      }
+    }
+    return uniqueClients.size;
+  };
+
+  const broadcastOnlineCount = () => {
+    const count = computeOnlineCount();
+    const payload = JSON.stringify({ type: 'ONLINE_COUNT', count } satisfies ServerMessage);
+
+    for (const client of presenceConnections.values()) {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(payload);
+      }
+    }
+    for (const client of activeConnections.values()) {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(payload);
+      }
+    }
+  };
+
   if (!app.hasDecorator('getOnlineCount')) {
-    app.decorate('getOnlineCount', () => activeConnections.size);
+    app.decorate('getOnlineCount', computeOnlineCount);
   }
 
   setupPubSubListeners(pubsub, activeConnections, savedPreferences);
 
   app.register(async function wsRoutes(fastify) {
+    // Public lightweight WebSocket stream for instant online user counter updates
+    fastify.get('/ws/presence', { websocket: true }, (connection: WebSocket, request: FastifyRequest) => {
+      const rawClientId = (request.query as { clientId?: string })?.clientId;
+      const clientId =
+        rawClientId && /^[a-zA-Z0-9_-]{4,80}$/.test(rawClientId)
+          ? rawClientId
+          : crypto.randomUUID();
+
+      const previous = presenceConnections.get(clientId);
+      if (previous && previous !== connection && previous.readyState === WebSocket.OPEN) {
+        previous.close(4009, 'Superseded by reconnected presence stream');
+      }
+
+      presenceConnections.set(clientId, connection);
+      broadcastOnlineCount();
+
+      connection.on('message', (data: Buffer) => {
+        try {
+          const msg = JSON.parse(data.toString()) as { type?: string };
+          if (msg?.type === 'REQUEST_ONLINE_COUNT' || msg?.type === 'HEARTBEAT') {
+            if (connection.readyState === WebSocket.OPEN) {
+              connection.send(
+                JSON.stringify({ type: 'ONLINE_COUNT', count: computeOnlineCount() } satisfies ServerMessage)
+              );
+            }
+          }
+        } catch {
+          // Ignore malformed ping payloads on read-only presence socket
+        }
+      });
+
+      const presencePing = setInterval(() => {
+        if (connection.readyState === WebSocket.OPEN) {
+          connection.send(JSON.stringify({ type: 'HEARTBEAT_ACK' } satisfies ServerMessage));
+        } else {
+          clearInterval(presencePing);
+        }
+      }, 30000);
+
+      const cleanup = () => {
+        clearInterval(presencePing);
+        if (presenceConnections.get(clientId) === connection) {
+          presenceConnections.delete(clientId);
+          broadcastOnlineCount();
+        }
+      };
+
+      connection.on('close', cleanup);
+      connection.on('error', cleanup);
+    });
+
     fastify.get('/ws', { websocket: true }, async (connection: AuthenticatedWebSocket, request: FastifyRequest) => {
+      const queryParams = request.query as { token?: string; presenceId?: string };
+      const rawPresenceId = queryParams?.presenceId;
+      if (rawPresenceId && /^[a-zA-Z0-9_-]{4,80}$/.test(rawPresenceId)) {
+        connection.presenceId = rawPresenceId;
+      }
       const earlyFrames: Buffer[] = [];
       let isReady = false;
       let isClosed = false;
@@ -259,6 +343,7 @@ export function setupWebSocket(app: FastifyInstance) {
 
         isReady = true;
         send(connection, { type: 'HEARTBEAT_ACK' });
+        broadcastOnlineCount();
 
         for (const frame of earlyFrames.splice(0)) {
           await processFrame(frame);
@@ -276,6 +361,7 @@ export function setupWebSocket(app: FastifyInstance) {
           clearInterval(heartbeatInterval);
           if (activeConnections.get(user.id) === connection) {
             activeConnections.delete(user.id);
+            broadcastOnlineCount();
             await handleDisconnect(
               connection,
               fastify,
@@ -354,6 +440,10 @@ async function handleMessage(
 
     case 'HEARTBEAT':
       send(ws, { type: 'HEARTBEAT_ACK' });
+      break;
+
+    case 'REQUEST_ONLINE_COUNT':
+      send(ws, { type: 'ONLINE_COUNT', count: fastify.getOnlineCount ? fastify.getOnlineCount() : 1 });
       break;
   }
 }

@@ -22,7 +22,7 @@ const TOPICS = [
   },
   {
     icon: Shield,
-    title: 'Matching & Safety Controls',
+    title: 'Matching & Trust Controls',
     tips: [
       'Video Chat and Text Chat maintain strictly separate matching queues.',
       'Clicking Next immediately closes your current room and places you into a fresh search.',
@@ -73,13 +73,13 @@ export function HelpPage() {
 
       <GlassCard variant="cream" padding="lg" className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h3 className="font-display text-lg font-semibold text-ink">Explore safety &amp; moderation controls</h3>
+          <h3 className="font-display text-lg font-semibold text-ink">Explore trust &amp; moderation controls</h3>
           <p className="text-sm text-ink-secondary">
-            Review how blocking, reporting, and 18+ safety checks work across RandomVibz.
+            Review how blocking, reporting, and 18+ checks work across RandomVibz.
           </p>
         </div>
         <Link to="/safety" className="btn-primary px-5 py-2.5 text-sm">
-          <span>Safety Center</span>
+          <span>Trust &amp; Reporting</span>
           <ArrowRight className="w-4 h-4" />
         </Link>
       </GlassCard>

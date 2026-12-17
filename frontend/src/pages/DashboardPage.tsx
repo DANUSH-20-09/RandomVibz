@@ -61,7 +61,7 @@ export function DashboardPage() {
       icon: MessageSquare,
     },
     {
-      label: 'Settings & Safety',
+      label: 'Account Settings',
       description: 'Privacy toggles & blocked users',
       to: '/settings',
       icon: Settings,
@@ -80,6 +80,8 @@ export function DashboardPage() {
                   <span className="inline-flex items-center gap-1">
                     <Crown className="w-3.5 h-3.5" /> RandomVibz Plus Member
                   </span>
+                ) : user?.username?.startsWith('guest_') ? (
+                  'Verified 18+ Guest Session'
                 ) : (
                   'Standard Verified Account'
                 )}
@@ -87,7 +89,9 @@ export function DashboardPage() {
               <span className="text-xs text-ink-secondary">@{user?.username}</span>
             </div>
             <h1 className="font-display text-3xl font-bold text-ink">
-              Welcome back, {user?.displayName || user?.username}
+              {user?.username?.startsWith('guest_')
+                ? 'Your RandomVibz Dashboard'
+                : `Welcome back, ${user?.displayName || user?.username}`}
             </h1>
             <p className="text-sm text-ink-secondary">
               Launch a live one-to-one video call, jump into real-time text chat, or manage your preferences.

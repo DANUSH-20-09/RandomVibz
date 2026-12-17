@@ -46,13 +46,13 @@ export function SafetyPage() {
     <PageTransition className="max-w-5xl mx-auto space-y-10">
       <div className="text-center space-y-4">
         <GlassBadge tone="success" dot>
-          RandomVibz Safety Center
+          RandomVibz Trust &amp; Moderation
         </GlassBadge>
         <h1 className="font-display text-4xl sm:text-5xl font-bold text-ink">
-          Designed around <span className="text-gradient">respect & control</span>
+          Designed around <span className="text-gradient">respect &amp; control</span>
         </h1>
         <p className="text-ink-secondary max-w-2xl mx-auto leading-relaxed">
-          Clear safety controls keep spontaneous one-to-one video and text conversations safe for adult users worldwide.
+          Clear moderation controls keep spontaneous one-to-one video and text conversations respectful for adult users worldwide.
         </p>
       </div>
 
@@ -86,7 +86,7 @@ export function SafetyPage() {
             Community Guidelines
           </Link>
           <Link to="/settings" className="btn-primary px-5 py-2.5 text-sm">
-            Account &amp; Safety Settings
+            Account Settings
           </Link>
         </div>
       </GlassCard>

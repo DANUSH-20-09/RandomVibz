@@ -16,10 +16,10 @@ export function Footer() {
       ],
     },
     {
-      title: 'Safety & Trust',
+      title: 'Community & Trust',
       links: [
-        { label: 'Safety Center', to: '/safety' },
         { label: 'Community Guidelines', to: '/guidelines' },
+        { label: 'Trust & Reporting', to: '/safety' },
       ],
     },
     {
@@ -38,7 +38,7 @@ export function Footer() {
           <div className="md:col-span-5 space-y-4">
             <BrandLogo />
             <p className="text-sm text-[#3e4248] dark:text-[#cbd5e1] max-w-sm leading-relaxed">
-              Global one-to-one video conversations and real-time text chat designed around privacy, instant matching, and human-first safety.
+              Global one-to-one video conversations and real-time text chat designed around privacy, instant matching, and mutual respect.
             </p>
             <div className="flex flex-wrap items-center gap-3 text-xs text-ink">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/90 dark:bg-slate-800/85 border border-white/90 dark:border-white/15 shadow-glass-sm">

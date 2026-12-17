@@ -5,9 +5,8 @@ import {
   MessageSquare,
   Tag,
   X,
-  Target,
-  ShieldCheck,
-  Globe,
+  Languages,
+  Lock,
   Zap,
   Sparkles,
   Loader2,
@@ -27,48 +26,48 @@ const QUICK_LANGUAGES = [
 
 const FEATURE_TILES = [
   {
-    icon: Target,
-    title: 'Interest-Based Matching',
-    description: 'Add topics you love and get paired with people who share them.',
+    icon: Languages,
+    title: 'Language-Smart Queues',
+    description: 'Pair with speakers of your chosen language, or keep Global Queue open.',
   },
   {
-    icon: ShieldCheck,
-    title: 'Active Moderation',
-    description: 'Instant Block, Report & 18+ safety rules keep every conversation respectful.',
-  },
-  {
-    icon: Globe,
-    title: 'Global Community',
-    description: 'Real-time one-to-one connections across devices and regions worldwide.',
+    icon: Tag,
+    title: 'Vibe & Topic Tags',
+    description: 'Add tags like music, cinema, or coding to match with shared interests first.',
   },
   {
     icon: Zap,
-    title: 'Instant Start — No Sign-Up',
-    description: 'Confirm 18+ and enter Video or Text chat in seconds without a login wall.',
+    title: 'Zero-Signup Switching',
+    description: 'Confirm 18+ in one tap and jump between live Video and Text with no login wall.',
+  },
+  {
+    icon: Lock,
+    title: 'Private Ephemeral Rooms',
+    description: 'Strict 1:1 sessions with instant Block, Report, zero file transfers, and no recording.',
   },
 ];
 
 const TYPING_PROMPTS = [
-  'Try: telugu, music, movies',
-  'Add topics & language tags',
-  'Match one-to-one instantly',
+  'Add vibes: telugu, late-night, gaming',
+  'Pick a language & enter 1:1 Video or Text',
+  'Skip anytime with Next — zero sign-up needed',
 ];
 
 export function PlatformFeatureCards() {
   return (
-    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-center">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-left sm:text-center">
       {FEATURE_TILES.map((item) => {
         const Icon = item.icon;
         return (
           <div
             key={item.title}
-            className="rounded-2xl bg-cream/90 dark:bg-slate-900/75 backdrop-blur-md border border-white/90 dark:border-white/15 p-4 shadow-glass-sm space-y-2 hover:shadow-glass hover:-translate-y-0.5 hover:border-accent-300/70 transition-all"
+            className="rounded-2xl bg-white/85 dark:bg-slate-900/80 backdrop-blur-xl border border-white/90 dark:border-white/15 p-5 shadow-glass space-y-2.5 hover:shadow-glass-md hover:-translate-y-0.5 hover:border-accent-300/70 transition-all"
           >
-            <div className="mx-auto w-9 h-9 rounded-xl bg-white/90 dark:bg-slate-800/90 border border-white dark:border-white/15 shadow-glass-sm flex items-center justify-center">
+            <div className="sm:mx-auto w-9 h-9 rounded-xl bg-cream/95 dark:bg-slate-800/90 border border-white dark:border-white/15 shadow-glass-sm flex items-center justify-center">
               <Icon className="w-4 h-4 text-accent-500 dark:text-accent-400" aria-hidden="true" />
             </div>
-            <h2 className="font-display text-xs sm:text-sm font-bold text-ink">{item.title}</h2>
-            <p className="text-[11px] text-ink-secondary leading-relaxed">{item.description}</p>
+            <h2 className="font-display text-sm font-bold text-ink">{item.title}</h2>
+            <p className="text-xs text-ink-secondary leading-relaxed">{item.description}</p>
           </div>
         );
       })}
@@ -184,10 +183,10 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
       {!compact && (
         <div className="space-y-2.5 text-center">
           <h1 className="font-display text-3xl sm:text-4xl font-extrabold text-ink tracking-tight">
-            Live Video &amp; Text Chat
+            Pick Your Conversation Mode
           </h1>
           <p className="text-sm sm:text-base text-ink-secondary max-w-md mx-auto leading-relaxed">
-            Meet new people worldwide through fast, moderated one-to-one chat — no sign-up page required.
+            Jump straight into one-to-one Video or isolated Text rooms filtered by spoken language and vibe tags.
           </p>
         </div>
       )}
@@ -222,7 +221,7 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
               onBlur={() => setInputFocused(false)}
               onChange={(e) => setTagInput(e.target.value)}
               onKeyDown={handleTagKeyDown}
-              placeholder={inputFocused ? 'Add interest + Enter (e.g. telugu, music)…' : ''}
+              placeholder={inputFocused ? 'Add vibes + Enter (e.g. telugu, coding)…' : ''}
               aria-label="Add matching interests"
               className="w-full bg-transparent text-sm text-ink placeholder:text-ink-secondary/70 focus:outline-none py-1"
             />

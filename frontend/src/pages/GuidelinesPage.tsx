@@ -36,7 +36,7 @@ const GUIDELINE_SECTIONS = [
     rules: [
       'Keep your live camera focused cleanly on yourself when enabled; never display prohibited imagery.',
       'Keep text messages conversational and free from malicious links or unsolicited promotions.',
-      'Review our full enforcement options in the Safety Center anytime.',
+      'Review our full blocking and reporting controls anytime.',
     ],
   },
 ];
@@ -80,11 +80,11 @@ export function GuidelinesPage() {
         <div className="flex items-center gap-3">
           <MessageSquare className="w-5 h-5 text-accent-600" />
           <p className="text-sm text-ink font-medium">
-            Review safety controls, blocking tools, and reporting features at any time.
+            Review moderation controls, blocking tools, and reporting features at any time.
           </p>
         </div>
         <Link to="/safety" className="btn-primary px-5 py-2.5 text-sm">
-          Safety Center
+          Trust &amp; Reporting
         </Link>
       </GlassCard>
     </PageTransition>

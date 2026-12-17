@@ -43,7 +43,7 @@ interface TextMessageItem {
 }
 
 const LANGUAGE_OPTIONS = [
-  { code: '', label: 'Smart Match (Any)' },
+  { code: '', label: 'Global Queue (Any)' },
   { code: 'en', label: 'English' },
   { code: 'te', label: 'Telugu' },
   { code: 'hi', label: 'Hindi' },
@@ -440,7 +440,7 @@ export function TextChatPage() {
     }
   })();
 
-  const currentLangLabel = LANGUAGE_OPTIONS.find((l) => l.code === language)?.label || 'Smart Match';
+  const currentLangLabel = LANGUAGE_OPTIONS.find((l) => l.code === language)?.label || 'Global Queue';
 
   return (
     <PageTransition className="flex-1 min-h-0 flex flex-col w-full max-w-5xl mx-auto px-3 sm:px-6 pb-2">

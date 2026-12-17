@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
 import {
   Menu,
   X,
@@ -19,6 +18,7 @@ import {
 import { UserRole } from '@randomvibz/shared';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
+import { useOnlineCount } from '../hooks/useOnlineCount';
 import { BrandLogo } from './BrandLogo';
 import { cn } from './ui/tokens';
 
@@ -65,19 +65,10 @@ export function Navbar() {
   const location = useLocation();
   const navigate = useNavigate();
   const { isAuthenticated, user, logout } = useAuth();
+  const onlineUsers = useOnlineCount();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
-
-  const { data: onlineData } = useQuery<{ onlineUsers: number }>({
-    queryKey: ['metrics', 'online'],
-    queryFn: async () => {
-      const res = await fetch('/api/metrics/online');
-      const json = await res.json();
-      return json?.data ?? { onlineUsers: 0 };
-    },
-    refetchInterval: 30000,
-  });
 
   useEffect(() => {
     const onScroll = () => setIsScrolled(window.scrollY > 12);
@@ -89,7 +80,6 @@ export function Navbar() {
     { path: '/chat/video', label: 'Video' },
     { path: '/chat/text', label: 'Text' },
     { path: '/membership', label: 'Membership' },
-    { path: '/safety', label: 'Safety' },
   ];
 
   const handleLogout = async () => {
@@ -111,11 +101,13 @@ export function Navbar() {
           isScrolled ? 'glass-strong shadow-glass' : 'glass'
         )}
       >
-        <div className="px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <BrandLogo />
+        <div className="px-3 md:px-4 lg:px-6 h-16 flex items-center justify-between gap-2 lg:gap-4">
+          <div className="shrink-0">
+            <BrandLogo />
+          </div>
 
           {/* Desktop Center Navigation */}
-          <div className="hidden md:flex items-center gap-1">
+          <div className="hidden md:flex items-center gap-1 lg:gap-2 shrink-0">
             {publicLinks.map((link) => {
               const active = location.pathname === link.path;
               return (
@@ -123,7 +115,7 @@ export function Navbar() {
                   key={link.path}
                   to={link.path}
                   className={cn(
-                    'px-3.5 py-2 rounded-2xl text-sm font-medium transition-all duration-200',
+                    'px-3 md:px-3.5 lg:px-5 py-2 rounded-2xl text-[15px] lg:text-base font-medium whitespace-nowrap transition-all duration-200',
                     active
                       ? 'bg-accent-50 dark:bg-accent-500/20 text-accent-700 dark:text-accent-200 border border-accent-200/70 dark:border-accent-400/30'
                       : 'text-ink-secondary hover:text-ink hover:bg-white/70 dark:hover:bg-slate-800/60'
@@ -135,14 +127,14 @@ export function Navbar() {
             })}
           </div>
 
-          {/* Desktop Right Status, Theme Toggle & Optional Account Menu */}
-          <div className="hidden md:flex items-center gap-2.5">
+          {/* Desktop Right Status, Theme Toggle & Dashboard CTA */}
+          <div className="hidden md:flex items-center gap-1.5 lg:gap-2.5 shrink-0">
             <span
               title="Real active WebSocket connections"
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-cream/90 dark:bg-slate-800/80 backdrop-blur-md border border-white/85 dark:border-white/15 text-xs font-semibold text-emerald-700 dark:text-emerald-400 shadow-glass-sm"
+              className="inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full bg-cream/90 dark:bg-slate-800/80 backdrop-blur-md border border-white/85 dark:border-white/15 text-xs font-semibold text-emerald-700 dark:text-emerald-400 shadow-glass-sm whitespace-nowrap shrink-0"
             >
-              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>{onlineData?.onlineUsers ?? 0} online</span>
+              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+              <span>{onlineUsers} online</span>
             </span>
 
             <ThemeTogglePill />
@@ -240,10 +232,11 @@ export function Navbar() {
               </div>
             ) : (
               <Link
-                to="/login"
-                className="btn-secondary px-4 py-2 text-xs min-h-[38px]"
+                to="/dashboard"
+                className="btn-secondary px-3 lg:px-4 py-2 text-xs lg:text-sm font-medium min-h-[38px] gap-1.5 whitespace-nowrap shrink-0"
               >
-                Google Sign In
+                <LayoutDashboard className="w-4 h-4 text-accent-600 dark:text-accent-400 shrink-0" aria-hidden="true" />
+                <span>Dashboard</span>
               </Link>
             )}
           </div>
@@ -252,7 +245,7 @@ export function Navbar() {
           <div className="md:hidden flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cream/90 dark:bg-slate-800/80 border border-white/85 dark:border-white/15 shadow-glass-sm text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              <span>{onlineData?.onlineUsers ?? 0}</span>
+              <span>{onlineUsers}</span>
             </span>
 
             <ThemeTogglePill compact />
@@ -290,11 +283,13 @@ export function Navbar() {
                 Text Chat
               </Link>
             </div>
-            <Link to="/membership" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80 dark:hover:bg-slate-800/80">Membership</Link>
-            <Link to="/safety" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80 dark:hover:bg-slate-800/80">Safety</Link>
+            <Link to="/membership" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-[15px] font-medium text-ink hover:bg-white/80 dark:hover:bg-slate-800/80">Membership</Link>
             {isAuthenticated && !isGuestUser ? (
               <>
-                <Link to="/dashboard" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80 dark:hover:bg-slate-800/80">Dashboard</Link>
+                <Link to="/dashboard" onClick={() => setMobileOpen(false)} className="flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-medium text-ink hover:bg-white/80 dark:hover:bg-slate-800/80">
+                  <LayoutDashboard className="w-4 h-4 text-accent-600 dark:text-accent-400" aria-hidden="true" />
+                  <span>Dashboard</span>
+                </Link>
                 <Link to="/settings" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80 dark:hover:bg-slate-800/80">Settings</Link>
                 <button
                   type="button"
@@ -305,8 +300,9 @@ export function Navbar() {
                 </button>
               </>
             ) : (
-              <Link to="/login" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm font-medium text-accent-700 dark:text-accent-300 hover:bg-accent-50 dark:hover:bg-accent-500/20">
-                Optional Google Sign In
+              <Link to="/dashboard" onClick={() => setMobileOpen(false)} className="flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-medium text-accent-700 dark:text-accent-300 hover:bg-accent-50 dark:hover:bg-accent-500/20">
+                <LayoutDashboard className="w-4 h-4" aria-hidden="true" />
+                <span>Dashboard</span>
               </Link>
             )}
           </div>

@@ -8,6 +8,8 @@ import {
   ContactSubmissionSchema,
   UpdateMembershipConfigSchema,
   VideoSignalMessage,
+  ClientMessage,
+  ServerMessage,
   GenderOption,
 } from '../index.js';
 
@@ -135,5 +137,11 @@ describe('@randomvibz/shared schemas', () => {
         interests: Array.from({ length: 11 }, (_, i) => `tag${i}`),
       }).success
     ).toBe(false);
+  });
+
+  it('validates REQUEST_ONLINE_COUNT and ONLINE_COUNT realtime messages', () => {
+    expect(ClientMessage.safeParse({ type: 'REQUEST_ONLINE_COUNT' }).success).toBe(true);
+    expect(ServerMessage.safeParse({ type: 'ONLINE_COUNT', count: 4 }).success).toBe(true);
+    expect(ServerMessage.safeParse({ type: 'ONLINE_COUNT', count: -1 }).success).toBe(false);
   });
 });

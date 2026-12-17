@@ -305,6 +305,10 @@ export const HeartbeatMessage = z.object({
   type: z.literal('HEARTBEAT'),
 });
 
+export const RequestOnlineCountMessage = z.object({
+  type: z.literal('REQUEST_ONLINE_COUNT'),
+});
+
 export const ClientMessage = z.discriminatedUnion('type', [
   JoinTextQueueMessage,
   JoinVideoQueueMessage,
@@ -316,6 +320,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
   ReportUserMessage,
   BlockUserMessage,
   HeartbeatMessage,
+  RequestOnlineCountMessage,
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessage>;
@@ -393,6 +398,11 @@ export const HeartbeatAckMessage = z.object({
   type: z.literal('HEARTBEAT_ACK'),
 });
 
+export const OnlineCountMessage = z.object({
+  type: z.literal('ONLINE_COUNT'),
+  count: z.number().int().nonnegative(),
+});
+
 export const ServerMessage = z.discriminatedUnion('type', [
   QueueJoinedMessage,
   MatchFoundMessage,
@@ -404,6 +414,7 @@ export const ServerMessage = z.discriminatedUnion('type', [
   UserBlockedMessage,
   UserReportedMessage,
   HeartbeatAckMessage,
+  OnlineCountMessage,
 ]);
 
 export type ServerMessage = z.infer<typeof ServerMessage>;
