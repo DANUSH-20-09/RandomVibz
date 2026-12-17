@@ -5,8 +5,10 @@ import jwt from 'jsonwebtoken';
 import {
   GoogleAuthSchema,
   OnboardingSchema,
+  GuestAuthSchema,
   type GoogleAuthInput,
   type OnboardingInput,
+  type GuestAuthInput,
 } from '@randomvibz/shared';
 import { UserStatus } from '@prisma/client';
 import { config, isGoogleOAuthConfigured } from '../config.js';
@@ -36,6 +38,90 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       minimumAge: 18,
     },
   }));
+
+  // Instant 18+ Guest Session (no mandatory signup required to start Video/Text chat)
+  app.post<{ Body: GuestAuthInput }>(
+    '/api/auth/guest',
+    { schema: { body: GuestAuthSchema } },
+    async (request, reply) => {
+      const { language, country } = request.body;
+
+      // Reuse existing authenticated user session cleanly if cookie is already valid
+      const existingToken = request.cookies?.accessToken;
+      let user = null;
+      if (existingToken) {
+        try {
+          const decoded = jwt.verify(existingToken, config.JWT_SECRET) as { sub: string };
+          const found = await app.prisma.user.findUnique({ where: { id: decoded.sub } });
+          if (found && found.isActive && !found.isSuspended) {
+            user = await app.prisma.user.update({
+              where: { id: found.id },
+              data: {
+                isAdult: true,
+                onboardingCompleted: true,
+                termsAcceptedAt: found.termsAcceptedAt ?? new Date(),
+                language,
+                country: country ?? found.country,
+                status: UserStatus.ONLINE,
+                lastActiveAt: new Date(),
+              },
+            });
+          }
+        } catch {
+          user = null;
+        }
+      }
+
+      if (!user) {
+        const guestCode = crypto.randomBytes(4).toString('hex');
+        user = await app.prisma.user.create({
+          data: {
+            email: `guest_${guestCode}@guest.randomvibz.local`,
+            username: `guest_${guestCode}`,
+            displayName: 'Stranger',
+            isAdult: true,
+            onboardingCompleted: true,
+            termsAcceptedAt: new Date(),
+            language,
+            country: country ?? null,
+            status: UserStatus.ONLINE,
+          },
+        });
+      }
+
+      const tokens = await issueSessionTokens(user, app.prisma);
+      setAuthCookies(reply, tokens);
+      const wsToken = generateWsTicket(user);
+      const membershipStatus = await getMembershipStatusForUser(app.prisma, user.id);
+
+      return {
+        success: true,
+        data: {
+          user: {
+            id: user.id,
+            username: user.username,
+            displayName: user.displayName,
+            bio: user.bio,
+            avatarUrl: user.avatarUrl,
+            country: user.country,
+            language: user.language,
+            status: user.status,
+            role: user.role,
+            isAdult: user.isAdult,
+            onboardingCompleted: user.onboardingCompleted,
+            gender: user.gender,
+            showCountry: user.showCountry,
+            showLanguage: user.showLanguage,
+            allowRandomMatch: user.allowRandomMatch,
+            isPremium: membershipStatus.isActive,
+            premiumBadge: membershipStatus.entitlements.premiumBadge,
+            createdAt: user.createdAt.toISOString(),
+          },
+          wsToken,
+        },
+      };
+    }
+  );
 
   // Continue with Google (register or sign in seamlessly without duplicate accounts)
   app.post<{ Body: GoogleAuthInput }>(

@@ -16,6 +16,7 @@ declare module 'fastify' {
     prisma: PrismaClient;
     redis: Redis;
     pubsub: PubSubService;
+    getOnlineCount?: () => number;
   }
 }
 

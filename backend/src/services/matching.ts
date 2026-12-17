@@ -154,10 +154,16 @@ export class MatchingService {
       throw new Error('USER_ALREADY_IN_SESSION');
     }
 
+    const normalizedInterests = (preferences.interests ?? [])
+      .map((tag) => tag.trim().toLowerCase())
+      .filter(Boolean)
+      .slice(0, 10);
+
     const sanitizedPrefs: MatchPreferences = {
       country: preferences.country,
       language: preferences.language,
       girlsOnly: false,
+      interests: normalizedInterests.length > 0 ? [...new Set(normalizedInterests)] : undefined,
     };
 
     if (preferences.girlsOnly && this.prisma.user?.findUnique) {
@@ -342,8 +348,18 @@ export class MatchingService {
           continue;
         }
 
-        // Score global compatibility cleanly while respecting language/country affinity
+        // Score global compatibility cleanly while prioritizing shared interests, language & country affinity
         let score = 0;
+        const callerInterests = new Set(
+          (preferences.interests ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean)
+        );
+        if (callerInterests.size > 0 && candidatePrefs.interests?.length) {
+          for (const tag of candidatePrefs.interests) {
+            if (callerInterests.has(tag.trim().toLowerCase())) {
+              score += 5;
+            }
+          }
+        }
         if (preferences.language && partnerRow.language === preferences.language) {
           score += 2;
         }

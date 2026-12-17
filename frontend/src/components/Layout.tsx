@@ -1,15 +1,31 @@
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import { Navbar } from './Navbar';
 import { Footer } from './Footer';
 
 export function Layout() {
+  const { pathname } = useLocation();
+  const isChatWorkspace = pathname.startsWith('/chat/video') || pathname.startsWith('/chat/text');
+
   return (
-    <div className="page-container bg-studio-canvas">
+    <div
+      className={
+        isChatWorkspace
+          ? 'min-h-screen lg:h-screen lg:overflow-hidden bg-cement text-ink flex flex-col relative'
+          : 'page-container bg-studio-canvas'
+      }
+    >
       <Navbar />
-      <main className="page-content" id="main-content">
+      <main
+        className={
+          isChatWorkspace
+            ? 'flex-1 min-h-0 w-full flex flex-col pt-2 pb-1 relative z-10 lg:overflow-hidden'
+            : 'page-content'
+        }
+        id="main-content"
+      >
         <Outlet />
       </main>
-      <Footer />
+      {!isChatWorkspace && <Footer />}
     </div>
   );
 }

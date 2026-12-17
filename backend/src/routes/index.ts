@@ -15,6 +15,14 @@ export async function registerRoutes(app: FastifyInstance) {
     timestamp: new Date().toISOString(),
   }));
 
+  // Honest real-time online count (never fabricated)
+  app.get('/api/metrics/online', async () => ({
+    success: true,
+    data: {
+      onlineUsers: app.getOnlineCount ? app.getOnlineCount() : 0,
+    },
+  }));
+
   // Domain Route Modules
   await registerAuthRoutes(app);
   await registerUserRoutes(app);

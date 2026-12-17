@@ -1,489 +1,793 @@
-import { useState, useEffect, useRef, useCallback, FormEvent } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useState, useEffect, useRef, useCallback, FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Send,
-  FastForward,
+  Play,
+  SkipForward,
+  Square,
   PhoneOff,
   Flag,
-  MessageSquare,
-  Crown,
+  Ban,
+  Globe,
+  Tag,
+  X,
+  Zap,
+  Sparkles,
+  SlidersHorizontal,
   Loader2,
-  Shield,
+  MessageSquare,
 } from 'lucide-react';
-import { ServerMessage, TextMessage, UserProfile } from '@randomvibz/shared';
 import { useAuth } from '../hooks/useAuth';
 import { createAuthenticatedWebSocket } from '../utils/wsClient';
 import { SafetyActionModal } from '../components/SafetyActionModal';
-import { GlassCard, GlassBadge, GlassButton, PageTransition } from '../components/ui';
+import { PageTransition, cn } from '../components/ui';
+import type { ServerMessage } from '@randomvibz/shared';
 
-type ChatStatus = 'idle' | 'searching' | 'connected' | 'reconnecting' | 'ended';
+type ChatState = 'idle' | 'connecting_ws' | 'queued' | 'connected' | 'partner_disconnected';
 
-interface ActiveTextSession {
+interface PartnerInfo {
   id: string;
-  partner: UserProfile & { displayName?: string | null; premiumBadge?: boolean };
-  messages: TextMessage[];
+  username: string;
+  displayName?: string | null;
+  country: string | null;
+  language: string;
+  premiumBadge?: boolean;
 }
 
+interface TextMessageItem {
+  id: string;
+  senderId: string;
+  content: string;
+  createdAt: string;
+  isSystem?: boolean;
+}
+
+const LANGUAGE_OPTIONS = [
+  { code: '', label: 'Smart Match (Any)' },
+  { code: 'en', label: 'English' },
+  { code: 'te', label: 'Telugu' },
+  { code: 'hi', label: 'Hindi' },
+  { code: 'ta', label: 'Tamil' },
+  { code: 'kn', label: 'Kannada' },
+  { code: 'ml', label: 'Malayalam' },
+  { code: 'bn', label: 'Bengali' },
+  { code: 'mr', label: 'Marathi' },
+  { code: 'ur', label: 'Urdu' },
+  { code: 'es', label: 'Spanish' },
+];
+
 export function TextChatPage() {
-  const { user } = useAuth();
+  const { user, isAuthenticated, startGuestSession } = useAuth();
   const [searchParams] = useSearchParams();
 
-  const [status, setStatus] = useState<ChatStatus>(() =>
-    searchParams.get('autostart') === '1' ? 'searching' : 'idle'
-  );
-  const [session, setSession] = useState<ActiveTextSession | null>(null);
-  const [messageInput, setMessageInput] = useState('');
-  const [error, setError] = useState('');
-  const [safetyModalOpen, setSafetyModalOpen] = useState(false);
+  const initialLang = searchParams.get('lang') ?? user?.language ?? '';
+  const initialInterests = (searchParams.get('interests') || '')
+    .split(',')
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean)
+    .slice(0, 10);
+  const wantsAutoStart = searchParams.get('autostart') === '1';
 
-  const [language, setLanguage] = useState(searchParams.get('lang') || user?.language || 'en');
-  const [country, setCountry] = useState(searchParams.get('country') || '');
-  const girlsOnly = searchParams.get('girlsOnly') === '1';
+  const [chatState, setChatState] = useState<ChatState>('idle');
+  const chatStateRef = useRef<ChatState>('idle');
+  const updateChatState = useCallback((next: ChatState) => {
+    chatStateRef.current = next;
+    setChatState(next);
+  }, []);
+
+  const [partner, setPartner] = useState<PartnerInfo | null>(null);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+
+  const [language, setLanguage] = useState<string>(initialLang);
+  const [interests, setInterests] = useState<string[]>(initialInterests);
+  const [tagDraft, setTagDraft] = useState('');
+  const [girlsOnly, setGirlsOnly] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+
+  const [messages, setMessages] = useState<TextMessageItem[]>([]);
+  const [messageInput, setMessageInput] = useState('');
+  const [wsError, setWsError] = useState<string | null>(null);
+  const [isStartingGuest, setIsStartingGuest] = useState(false);
+  const [guestAdultChecked, setGuestAdultChecked] = useState(Boolean(user?.isAdult));
+  const [reportModalOpen, setReportModalOpen] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const mountedRef = useRef(true);
-  const wantsQueueRef = useRef(false);
+  const feedContainerRef = useRef<HTMLDivElement | null>(null);
+  const autoStartTriggeredRef = useRef(false);
+
+  const languageRef = useRef(language);
+  const interestsRef = useRef(interests);
+  const girlsOnlyRef = useRef(girlsOnly);
+  useEffect(() => {
+    languageRef.current = language;
+  }, [language]);
+  useEffect(() => {
+    interestsRef.current = interests;
+  }, [interests]);
+  useEffect(() => {
+    girlsOnlyRef.current = girlsOnly;
+  }, [girlsOnly]);
+
+  const appendSystemMessage = useCallback((text: string) => {
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        senderId: 'system',
+        content: text,
+        createdAt: new Date().toISOString(),
+        isSystem: true,
+      },
+    ]);
+  }, []);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [session?.messages]);
-
-  const sendWs = useCallback((payload: unknown) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify(payload));
+    if (feedContainerRef.current && messages.length > 0) {
+      feedContainerRef.current.scrollTop = feedContainerRef.current.scrollHeight;
     }
+  }, [messages]);
+
+  const sendJoinTextQueue = useCallback((socket: WebSocket) => {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    socket.send(
+      JSON.stringify({
+        type: 'JOIN_TEXT_QUEUE',
+        preferences: {
+          ...(languageRef.current ? { language: languageRef.current } : {}),
+          ...(interestsRef.current.length > 0 ? { interests: interestsRef.current } : {}),
+          ...(girlsOnlyRef.current ? { girlsOnly: true } : {}),
+        },
+      })
+    );
   }, []);
 
-  const handleServerMessage = useCallback((msg: ServerMessage) => {
-    switch (msg.type) {
-      case 'QUEUE_JOINED':
-        if (msg.queueType === 'text') {
-          setStatus('searching');
-          setSession(null);
-        }
-        break;
+  const connectAndQueue = useCallback(async () => {
+    setWsError(null);
 
-      case 'MATCH_FOUND':
-        if (msg.isVideo) return;
-        wantsQueueRef.current = false;
-        setSession({
-          id: msg.sessionId,
-          partner: {
-            id: msg.partner.id,
-            username: msg.partner.username,
-            displayName: msg.partner.displayName,
-            avatarUrl: msg.partner.avatarUrl,
-            country: msg.partner.country,
-            language: msg.partner.language,
-            premiumBadge: msg.partner.premiumBadge,
-            status: 'ONLINE',
-          },
-          messages: [],
+    if (!isAuthenticated || !user?.isAdult) {
+      if (!guestAdultChecked && !wantsAutoStart) {
+        setWsError('Please confirm you are 18+ before starting.');
+        return;
+      }
+      setIsStartingGuest(true);
+      try {
+        await startGuestSession({
+          confirmAdult: true,
+          acceptTerms: true,
+          language: languageRef.current || 'en',
         });
-        setStatus('connected');
-        setError('');
-        break;
-
-      case 'TEXT_MESSAGE':
-        setSession((prev) =>
-          prev && prev.id === msg.sessionId
-            ? {
-                ...prev,
-                messages: [...prev.messages, { ...msg.message, sessionId: msg.sessionId }],
-              }
-            : prev
-        );
-        break;
-
-      case 'PARTNER_DISCONNECTED':
-        setStatus('ended');
-        break;
-
-      case 'SESSION_ENDED':
-        setSession(null);
-        setStatus('idle');
-        break;
-
-      case 'USER_BLOCKED':
-        setSession(null);
-        setSafetyModalOpen(false);
-        setStatus('idle');
-        break;
-
-      case 'ERROR':
-        setError(msg.message);
-        if (msg.code === 'GIRLS_ONLY_NOT_ELIGIBLE') {
-          wantsQueueRef.current = false;
-          setStatus('idle');
-        }
-        break;
+      } catch (err) {
+        setIsStartingGuest(false);
+        setWsError(err instanceof Error ? err.message : 'Unable to start guest session.');
+        return;
+      }
+      setIsStartingGuest(false);
     }
-  }, []);
 
-  const connectAndJoin = useCallback(async () => {
-    wantsQueueRef.current = true;
-
-    const prefs = {
-      language: language || undefined,
-      country: country || undefined,
-      girlsOnly: girlsOnly || undefined,
-    };
-
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'JOIN_TEXT_QUEUE', preferences: prefs }));
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      sessionIdRef.current = null;
+      setSessionId(null);
+      setPartner(null);
+      setMessages([]);
+      updateChatState('queued');
+      sendJoinTextQueue(wsRef.current);
       return;
     }
 
+    updateChatState('connecting_ws');
     try {
       const ws = await createAuthenticatedWebSocket();
-      if (!mountedRef.current) {
-        ws.close();
-        return;
-      }
-
       wsRef.current = ws;
-      setError('');
-      setStatus('searching');
 
       ws.onopen = () => {
-        if (wantsQueueRef.current) {
-          ws.send(JSON.stringify({ type: 'JOIN_TEXT_QUEUE', preferences: prefs }));
-        }
+        setWsError(null);
+        updateChatState('queued');
+        sendJoinTextQueue(ws);
       };
 
       ws.onmessage = (event) => {
         try {
-          const parsed = JSON.parse(event.data) as ServerMessage;
-          handleServerMessage(parsed);
+          const msg = JSON.parse(event.data as string) as ServerMessage;
+          switch (msg.type) {
+            case 'QUEUE_JOINED':
+              updateChatState('queued');
+              break;
+
+            case 'MATCH_FOUND': {
+              sessionIdRef.current = msg.sessionId;
+              setSessionId(msg.sessionId);
+              setPartner(msg.partner);
+              setMessages([]);
+              updateChatState('connected');
+              appendSystemMessage(
+                `You're now chatting with ${msg.partner.displayName || msg.partner.username}. Say hello!`
+              );
+              break;
+            }
+
+            case 'TEXT_MESSAGE': {
+              if (msg.sessionId !== sessionIdRef.current) return;
+              setMessages((prev) => {
+                if (prev.some((m) => m.id === msg.message.id)) return prev;
+                return [...prev, msg.message];
+              });
+              break;
+            }
+
+            case 'PARTNER_DISCONNECTED': {
+              sessionIdRef.current = null;
+              setSessionId(null);
+              setPartner(null);
+              updateChatState('partner_disconnected');
+              appendSystemMessage('Stranger has disconnected. Press Next or Start (Esc) for someone new.');
+              break;
+            }
+
+            case 'SESSION_ENDED': {
+              sessionIdRef.current = null;
+              setSessionId(null);
+              setPartner(null);
+              if (chatStateRef.current !== 'queued') {
+                updateChatState('idle');
+              }
+              break;
+            }
+
+            case 'USER_BLOCKED': {
+              sessionIdRef.current = null;
+              setSessionId(null);
+              setPartner(null);
+              updateChatState('idle');
+              appendSystemMessage('User blocked. They will never be matched with you again.');
+              break;
+            }
+
+            case 'ERROR': {
+              setWsError(msg.message);
+              if (msg.code === 'SESSION_REPLACED') {
+                updateChatState('idle');
+              }
+              break;
+            }
+          }
         } catch {
           // Ignore malformed frame
         }
       };
 
-      ws.onclose = () => {
-        if (!mountedRef.current) return;
-        setStatus((prev) => (prev === 'connected' ? 'reconnecting' : prev));
+      ws.onerror = () => {
+        setWsError('Could not connect to the real-time chat server.');
+        updateChatState('idle');
       };
 
-      ws.onerror = () => {
-        setError('WebSocket connection interrupted.');
+      ws.onclose = () => {
+        wsRef.current = null;
+        if (chatStateRef.current !== 'idle' && chatStateRef.current !== 'partner_disconnected') {
+          sessionIdRef.current = null;
+          setSessionId(null);
+          setPartner(null);
+          updateChatState('idle');
+        }
       };
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start chat connection.');
-      setStatus('idle');
+      setWsError(err instanceof Error ? err.message : 'Unable to establish WebSocket connection.');
+      updateChatState('idle');
     }
-  }, [country, girlsOnly, handleServerMessage, language]);
+  }, [
+    appendSystemMessage,
+    guestAdultChecked,
+    isAuthenticated,
+    sendJoinTextQueue,
+    startGuestSession,
+    updateChatState,
+    user?.isAdult,
+    wantsAutoStart,
+  ]);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    const autostart = searchParams.get('autostart') === '1';
-    const initTimer = autostart ? setTimeout(() => void connectAndJoin(), 0) : null;
+  const handleNext = useCallback(() => {
+    const curSession = sessionIdRef.current;
+    sessionIdRef.current = null;
+    setSessionId(null);
+    setPartner(null);
+    setMessages([]);
+    updateChatState('queued');
 
-    return () => {
-      if (initTimer) clearTimeout(initTimer);
-      mountedRef.current = false;
-      const ws = wsRef.current;
-      if (ws) {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'LEAVE_QUEUE' }));
-        }
-        ws.close();
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      if (curSession) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'NEXT_USER',
+            sessionId: curSession,
+          })
+        );
+      } else {
+        sendJoinTextQueue(wsRef.current);
       }
-      wsRef.current = null;
-    };
-    // Intentionally run once on mount/unmount
+    } else {
+      void connectAndQueue();
+    }
+  }, [connectAndQueue, sendJoinTextQueue, updateChatState]);
+
+  const handleEndChat = useCallback(() => {
+    const curSession = sessionIdRef.current;
+    sessionIdRef.current = null;
+    setSessionId(null);
+    setPartner(null);
+
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      if (curSession) {
+        wsRef.current.send(JSON.stringify({ type: 'END_SESSION', sessionId: curSession }));
+      } else {
+        wsRef.current.send(JSON.stringify({ type: 'LEAVE_QUEUE' }));
+      }
+    }
+    updateChatState('idle');
+    appendSystemMessage('Chat ended. Press Start (Esc) whenever you are ready to match again.');
+  }, [appendSystemMessage, updateChatState]);
+
+  const handlePrimaryEscAction = useCallback(() => {
+    const cur = chatStateRef.current;
+    if (cur === 'idle' || cur === 'partner_disconnected') {
+      void connectAndQueue();
+    } else if (cur === 'queued' || cur === 'connecting_ws') {
+      handleEndChat();
+    } else if (cur === 'connected') {
+      handleNext();
+    }
+  }, [connectAndQueue, handleEndChat, handleNext]);
+
+  // Mount autostart handler wrapped cleanly in setTimeout to obey StrictMode & ESLint hook rules
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (wantsAutoStart && !autoStartTriggeredRef.current) {
+        autoStartTriggeredRef.current = true;
+        void connectAndQueue();
+      }
+    }, 0);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Unmount socket teardown ONLY (`[]`)
+  useEffect(() => {
+    return () => {
+      if (wsRef.current) {
+        if (wsRef.current.readyState === WebSocket.OPEN) {
+          if (sessionIdRef.current) {
+            wsRef.current.send(JSON.stringify({ type: 'END_SESSION', sessionId: sessionIdRef.current }));
+          } else {
+            wsRef.current.send(JSON.stringify({ type: 'LEAVE_QUEUE' }));
+          }
+        }
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (reportModalOpen) {
+        setReportModalOpen(false);
+        return;
+      }
+      if (filterOpen) {
+        setFilterOpen(false);
+        return;
+      }
+      e.preventDefault();
+      handlePrimaryEscAction();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [filterOpen, handlePrimaryEscAction, reportModalOpen]);
+
   const handleSendMessage = (e: FormEvent) => {
     e.preventDefault();
-    const text = messageInput.trim();
-    if (!text || !session || status !== 'connected') return;
+    const trimmed = messageInput.trim();
+    if (!trimmed || !sessionId || wsRef.current?.readyState !== WebSocket.OPEN) return;
 
-    sendWs({
-      type: 'TEXT_MESSAGE',
-      sessionId: session.id,
-      content: text,
-    });
+    wsRef.current.send(
+      JSON.stringify({
+        type: 'TEXT_MESSAGE',
+        sessionId,
+        content: trimmed,
+      })
+    );
     setMessageInput('');
   };
 
-  const handleNext = () => {
-    setError('');
-    setSession(null);
-    setStatus('searching');
-    wantsQueueRef.current = true;
-    if (session?.id && wsRef.current?.readyState === WebSocket.OPEN) {
-      sendWs({ type: 'NEXT_USER', sessionId: session.id });
-    } else {
-      void connectAndJoin();
-    }
-  };
-
-  const handleEndChat = () => {
-    wantsQueueRef.current = false;
-    if (session?.id) {
-      sendWs({ type: 'END_SESSION', sessionId: session.id });
-    } else {
-      sendWs({ type: 'LEAVE_QUEUE' });
-    }
-    setSession(null);
-    setStatus('idle');
-  };
-
   const handleBlockPartner = () => {
-    if (!session) return;
-    sendWs({ type: 'BLOCK_USER', targetId: session.partner.id });
-    setSafetyModalOpen(false);
-    setSession(null);
-    setStatus('idle');
+    if (!partner || wsRef.current?.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(JSON.stringify({ type: 'BLOCK_USER', targetId: partner.id }));
+    sessionIdRef.current = null;
+    setSessionId(null);
+    setPartner(null);
+    updateChatState('idle');
   };
+
+  const addInterest = (raw: string) => {
+    const clean = raw.trim().toLowerCase().replace(/[^a-z0-9_ -]/g, '');
+    if (!clean) return;
+    setInterests((prev) => (prev.includes(clean) || prev.length >= 10 ? prev : [...prev, clean]));
+  };
+
+  const handleTagKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' || e.key === ',') {
+      e.preventDefault();
+      addInterest(tagDraft);
+      setTagDraft('');
+    }
+  };
+
+  const statusHeadline = (() => {
+    if (wsError) return wsError;
+    switch (chatState) {
+      case 'connecting_ws':
+        return 'Connecting to RandomVibz chat server...';
+      case 'queued':
+        return language
+          ? `Finding a ${LANGUAGE_OPTIONS.find((l) => l.code === language)?.label || language} text partner...`
+          : 'Looking for someone you can chat with...';
+      case 'connected':
+        return `You're now chatting with ${partner?.displayName || partner?.username || 'Stranger'}`;
+      case 'partner_disconnected':
+        return 'Stranger has disconnected. Press Next or Start (Esc) for someone new.';
+      default:
+        return 'Press Start (or Esc) to begin a private one-to-one text chat.';
+    }
+  })();
+
+  const currentLangLabel = LANGUAGE_OPTIONS.find((l) => l.code === language)?.label || 'Smart Match';
 
   return (
-    <PageTransition className="max-w-4xl mx-auto">
-      <GlassCard variant="elevated" padding="none" className="overflow-hidden flex flex-col min-h-[74vh]">
-        {/* Header Bar */}
-        <div className="px-5 py-4 border-b border-border bg-white/80 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-cream border border-border flex items-center justify-center">
-              <MessageSquare className="w-5 h-5 text-accent-600" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="font-display font-bold text-base sm:text-lg text-ink">
-                  {session ? session.partner.displayName || session.partner.username : 'Random Text Chat'}
-                </h1>
-                {session?.partner.premiumBadge && (
-                  <GlassBadge tone="accent">
-                    <Crown className="w-3 h-3" /> Plus
-                  </GlassBadge>
+    <PageTransition className="flex-1 min-h-0 flex flex-col w-full max-w-5xl mx-auto px-3 sm:px-6 pb-2">
+      <div className="flex-1 min-h-0 flex flex-col rounded-2xl bg-white/85 backdrop-blur-xl border border-white shadow-glass-md overflow-hidden">
+        {/* Header Bar: Connection Status, Rules, Safety Actions */}
+        <div className="p-4 sm:p-5 border-b border-surface-border bg-white/75 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <MessageSquare className="w-4 h-4 text-accent-600" />
+              <span
+                className={cn(
+                  'font-display font-bold text-sm sm:text-base',
+                  wsError ? 'text-rose-600' : 'text-ink'
                 )}
-              </div>
-              <p className="text-xs text-ink-secondary">
-                {session
-                  ? `@${session.partner.username} · ${session.partner.language.toUpperCase()}${session.partner.country ? ` · ${session.partner.country}` : ''}`
-                  : 'One-to-one isolated real-time messaging'}
-              </p>
+              >
+                {statusHeadline}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
+              <span className="px-1.5 py-0.5 rounded bg-accent-600 text-white text-[10px] font-extrabold">
+                18+
+              </span>
+              <span>Text-only session &bull; No file uploads &bull; No nudity or harassment</span>
+              {partner?.premiumBadge && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-100 text-accent-700 text-[11px] font-semibold">
+                  <Sparkles className="w-3 h-3" /> Plus Member
+                </span>
+              )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <GlassBadge
-              tone={
-                status === 'connected'
-                  ? 'success'
-                  : status === 'searching' || status === 'reconnecting'
-                  ? 'accent'
-                  : status === 'ended'
-                  ? 'warning'
-                  : 'neutral'
-              }
-              dot
-              pulseDot={status === 'searching' || status === 'connected'}
-            >
-              {status === 'idle' && 'Ready'}
-              {status === 'searching' && 'Searching…'}
-              {status === 'connected' && 'Connected'}
-              {status === 'reconnecting' && 'Reconnecting'}
-              {status === 'ended' && 'Partner Left'}
-            </GlassBadge>
-
-            {session && (
-              <>
-                <GlassButton
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setSafetyModalOpen(true)}
-                  leftIcon={<Flag className="w-3.5 h-3.5 text-red-600" />}
-                >
-                  Report
-                </GlassButton>
-                <GlassButton
-                  variant="primary"
-                  size="sm"
-                  onClick={handleNext}
-                  leftIcon={<FastForward className="w-3.5 h-3.5" />}
-                >
-                  Next
-                </GlassButton>
-                <GlassButton
-                  variant="danger"
-                  size="sm"
-                  onClick={handleEndChat}
-                  leftIcon={<PhoneOff className="w-3.5 h-3.5" />}
-                >
-                  End
-                </GlassButton>
-              </>
-            )}
-          </div>
+          {partner && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleBlockPartner}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors"
+              >
+                <Ban className="w-3.5 h-3.5" /> Block
+              </button>
+              <button
+                type="button"
+                onClick={() => setReportModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold transition-colors"
+              >
+                <Flag className="w-3.5 h-3.5" /> Report
+              </button>
+            </div>
+          )}
         </div>
 
-        {error && (
-          <div className="mx-5 mt-4 p-3 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-700">
-            {error}
-          </div>
-        )}
-
-        {/* Body */}
-        {status === 'idle' && !session && (
-          <div className="flex-1 p-6 sm:p-10 flex flex-col items-center justify-center text-center space-y-6">
-            <div className="max-w-md w-full space-y-4">
-              <h2 className="font-display text-2xl font-bold text-ink">Ready to match for Text Chat</h2>
-              <p className="text-sm text-ink-secondary">
-                No file uploads or automated bots. Every session connects two live RandomVibz members.
-              </p>
-
-              <div className="grid grid-cols-2 gap-3 text-left">
-                <div>
-                  <label htmlFor="text-lang" className="label">Language</label>
-                  <select
-                    id="text-lang"
-                    value={language}
-                    onChange={(e) => setLanguage(e.target.value)}
-                    className="input py-2.5 text-sm"
-                  >
-                    <option value="">Global</option>
-                    <option value="en">English</option>
-                    <option value="te">Telugu</option>
-                    <option value="hi">Hindi</option>
-                    <option value="ta">Tamil</option>
-                    <option value="es">Spanish</option>
-                    <option value="fr">French</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="text-country" className="label">Region</label>
-                  <select
-                    id="text-country"
-                    value={country}
-                    onChange={(e) => setCountry(e.target.value)}
-                    className="input py-2.5 text-sm"
-                  >
-                    <option value="">Global (Any)</option>
-                    <option value="IN">India</option>
-                    <option value="US">United States</option>
-                    <option value="GB">UK</option>
-                    <option value="CA">Canada</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap justify-center gap-3 pt-2">
-                <GlassButton variant="primary" size="lg" onClick={connectAndJoin}>
-                  Find Text Match
-                </GlassButton>
-                <Link to="/match" className="btn-secondary px-5 py-3 text-sm">
-                  Switch Mode
+        {/* Direct-Entry Inline 18+ Gate when opened without passing through / */}
+        {(!isAuthenticated || !user?.isAdult) && (
+          <div className="px-4 py-2.5 bg-cream-50 border-b border-surface-border flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+              <input
+                type="checkbox"
+                checked={guestAdultChecked}
+                onChange={(e) => setGuestAdultChecked(e.target.checked)}
+                className="rounded border-surface-border text-accent-600 focus:ring-accent-500"
+              />
+              <span>
+                I confirm I am 18 or older and accept the{' '}
+                <Link to="/terms" className="underline text-accent-700">
+                  Terms &amp; Guidelines
                 </Link>
-              </div>
-            </div>
+              </span>
+            </label>
           </div>
         )}
 
-        {status === 'searching' && (
-          <div className="flex-1 p-8 flex flex-col items-center justify-center text-center space-y-5">
-            <div className="relative flex h-24 w-24 items-center justify-center">
-              <div className="absolute inset-0 rounded-full border-2 border-accent-200 animate-ping opacity-50" />
-              <div className="w-16 h-16 rounded-3xl bg-white border border-border shadow-glass flex items-center justify-center">
-                <Loader2 className="w-7 h-7 text-accent-600 animate-spin" />
-              </div>
-            </div>
-            <div className="space-y-1">
-              <h2 className="font-display text-xl font-semibold text-ink">
-                Finding a live text partner…
-              </h2>
-              <p className="text-xs text-ink-secondary">
-                Waiting in isolated Text Queue ({language ? language.toUpperCase() : 'Global'}).
-              </p>
-            </div>
-            <GlassButton variant="secondary" onClick={handleEndChat}>
-              Cancel Search
-            </GlassButton>
-          </div>
-        )}
-
-        {session && (
-          <>
-            {/* Message Thread */}
-            <div className="flex-1 p-5 space-y-3 overflow-y-auto bg-cement-50/50 flex flex-col">
-              <div className="mx-auto my-2 px-3.5 py-1.5 rounded-full bg-cream border border-border text-[11px] text-ink-secondary inline-flex items-center gap-1.5">
-                <Shield className="w-3.5 h-3.5 text-accent-600" />
-                <span>Connected to {session.partner.displayName || session.partner.username}. Keep chats respectful.</span>
-              </div>
-
-              {session.messages.map((msg) => {
-                const isOwn = msg.senderId === user?.id;
-                return (
-                  <div key={msg.id} className={isOwn ? 'chat-message-own' : 'chat-message-other'}>
-                    <p className="text-sm whitespace-pre-wrap break-words">{msg.content}</p>
-                    <p
-                      className={`mt-1 text-[10px] ${
-                        isOwn ? 'text-white/80 text-right' : 'text-ink-secondary'
-                      }`}
-                    >
-                      {new Date(msg.createdAt).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
+        {/* Messages Feed */}
+        <div ref={feedContainerRef} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5 bg-cream-50/40">
+          {messages.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-center px-4 space-y-2">
+              {chatState === 'queued' || chatState === 'connecting_ws' ? (
+                <>
+                  <Loader2 className="w-7 h-7 text-accent-600 animate-spin" />
+                  <p className="text-sm font-medium text-ink">{statusHeadline}</p>
+                  {interests.length > 0 && (
+                    <p className="text-xs text-ink-secondary">
+                      Matching interests: {interests.join(', ')}
                     </p>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p className="font-display font-semibold text-ink">
+                    Ready for real-time text chat
+                  </p>
+                  <p className="text-xs text-ink-secondary max-w-sm">
+                    Press <span className="font-semibold text-ink">Start (Esc)</span> below to get paired randomly, or switch to{' '}
+                    <Link to="/chat/video" className="text-accent-700 underline font-medium">
+                      Video Chat
+                    </Link>
+                    .
+                  </p>
+                </>
+              )}
+            </div>
+          ) : (
+            messages.map((msg) => {
+              if (msg.isSystem || msg.senderId === 'system') {
+                return (
+                  <div key={msg.id} className="text-center py-1">
+                    <span className="inline-block px-3 py-1 rounded-full bg-white/85 border border-surface-border text-xs font-medium text-ink-secondary">
+                      {msg.content}
+                    </span>
                   </div>
                 );
-              })}
-
-              {status === 'ended' && (
-                <div className="mx-auto my-4 p-4 rounded-2xl glass text-center space-y-3 max-w-sm">
-                  <p className="text-sm font-semibold text-ink">Your partner left the chat.</p>
-                  <GlassButton variant="primary" size="sm" onClick={handleNext}>
-                    Find Next Person
-                  </GlassButton>
+              }
+              const isMine = msg.senderId === user?.id;
+              return (
+                <div
+                  key={msg.id}
+                  className={cn('flex flex-col max-w-[82%]', isMine ? 'ml-auto items-end' : 'mr-auto items-start')}
+                >
+                  <div
+                    className={cn(
+                      'px-3.5 py-2.5 rounded-2xl text-sm shadow-xs',
+                      isMine
+                        ? 'bg-gradient-to-br from-accent-600 to-accent-500 text-white rounded-br-sm'
+                        : 'bg-white border border-surface-border text-ink rounded-bl-sm'
+                    )}
+                  >
+                    {msg.content}
+                  </div>
+                  <span className="mt-1 px-1 text-[10px] text-ink-muted">
+                    {isMine ? 'You' : 'Stranger'} &bull;{' '}
+                    {new Date(msg.createdAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
                 </div>
-              )}
+              );
+            })
+          )}
+        </div>
 
-              <div ref={messagesEndRef} />
+        {/* Expandable Language & Interests Popover */}
+        {filterOpen && (
+          <div className="mx-3 mb-2 p-3.5 rounded-2xl bg-white/95 backdrop-blur-xl border border-surface-border shadow-glass-md space-y-3 z-20">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-display font-bold text-ink flex items-center gap-1.5">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-accent-600" />
+                Text Match Filters
+              </span>
+              <button type="button" onClick={() => setFilterOpen(false)} className="text-ink-muted hover:text-ink p-0.5">
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            {/* Composer */}
-            <form
-              onSubmit={handleSendMessage}
-              className="p-4 border-t border-border bg-white/85 flex items-center gap-3"
+            <div className="grid sm:grid-cols-2 gap-2.5">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-ink-secondary">Language</span>
+                <select
+                  value={language}
+                  onChange={(e) => setLanguage(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-xl bg-cream-50 border border-surface-border text-xs text-ink"
+                >
+                  {LANGUAGE_OPTIONS.map((opt) => (
+                    <option key={opt.code || 'any'} value={opt.code}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-ink-secondary">Add Interest Tag</span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={tagDraft}
+                    onChange={(e) => setTagDraft(e.target.value)}
+                    onKeyDown={handleTagKeyDown}
+                    placeholder="e.g. telugu, movies"
+                    className="w-full px-2.5 py-1.5 rounded-xl bg-cream-50 border border-surface-border text-xs text-ink"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      addInterest(tagDraft);
+                      setTagDraft('');
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-accent-600 text-white text-xs font-semibold shrink-0"
+                  >
+                    Add
+                  </button>
+                </div>
+              </label>
+            </div>
+
+            {interests.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {interests.map((tag) => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent-100 text-accent-700 text-[11px] font-semibold"
+                  >
+                    {tag}
+                    <button
+                      type="button"
+                      onClick={() => setInterests((prev) => prev.filter((t) => t !== tag))}
+                      aria-label={`Remove ${tag}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {user?.isPremium && (
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={girlsOnly}
+                  onChange={(e) => setGirlsOnly(e.target.checked)}
+                  className="rounded border-surface-border text-accent-600 focus:ring-accent-500"
+                />
+                <span>Girls-only matching preference (Plus)</span>
+              </label>
+            )}
+          </div>
+        )}
+
+        {/* Bottom Filter Pills + Start/Next/Stop (Esc) + Message Composer */}
+        <div className="p-3 sm:p-4 bg-white/90 border-t border-surface-border space-y-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setFilterOpen((o) => !o)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-cream-100 hover:bg-cream-200 border border-surface-border text-xs font-semibold text-ink transition-colors"
             >
+              <Globe className="w-3.5 h-3.5 text-accent-600" />
+              <span>{currentLangLabel}</span>
+              {interests.length > 0 && (
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-accent-100 text-accent-700 text-[10px]">
+                  <Tag className="w-2.5 h-2.5" /> {interests.length}
+                </span>
+              )}
+            </button>
+
+            {!user?.isPremium && (
+              <Link
+                to="/membership"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-accent-600 to-accent-500 text-white text-xs font-bold shadow-sm hover:opacity-95 transition-opacity"
+              >
+                <Zap className="w-3.5 h-3.5 fill-current" />
+                <span>Get Plus</span>
+              </Link>
+            )}
+
+            {(chatState === 'queued' || chatState === 'connecting_ws' || chatState === 'connected') && (
+              <button
+                type="button"
+                onClick={handleEndChat}
+                className="ml-auto inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors"
+              >
+                <PhoneOff className="w-3.5 h-3.5" />
+                <span>End Chat</span>
+              </button>
+            )}
+          </div>
+
+          <form onSubmit={handleSendMessage} className="flex items-stretch gap-2">
+            <button
+              type="button"
+              disabled={isStartingGuest}
+              onClick={handlePrimaryEscAction}
+              className={cn(
+                'min-w-[88px] sm:min-w-[100px] px-3.5 py-2.5 rounded-xl flex flex-col items-center justify-center leading-tight font-display font-bold shadow-sm transition-all shrink-0 disabled:opacity-60',
+                chatState === 'queued' || chatState === 'connecting_ws'
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                  : 'bg-gradient-to-br from-accent-600 to-accent-500 text-white hover:opacity-95'
+              )}
+            >
+              {isStartingGuest ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1 text-sm">
+                    {chatState === 'connected' ? (
+                      <>
+                        <SkipForward className="w-3.5 h-3.5" /> Next
+                      </>
+                    ) : chatState === 'queued' || chatState === 'connecting_ws' ? (
+                      <>
+                        <Square className="w-3 h-3 fill-current" /> Stop
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5 fill-current" /> Start
+                      </>
+                    )}
+                  </span>
+                  <span className="text-[10px] font-normal opacity-80">Esc</span>
+                </>
+              )}
+            </button>
+
+            <div className="flex-1 flex items-center gap-1.5 px-3 rounded-xl bg-cream-50/90 border border-surface-border focus-within:border-accent-500 focus-within:bg-white transition-colors">
               <input
                 type="text"
-                maxLength={5000}
-                disabled={status !== 'connected'}
                 value={messageInput}
                 onChange={(e) => setMessageInput(e.target.value)}
+                disabled={chatState !== 'connected'}
                 placeholder={
-                  status === 'connected'
-                    ? 'Write a message…'
-                    : 'Conversation ended — click Next to continue'
+                  chatState === 'connected'
+                    ? 'Type your message...'
+                    : 'Press Start to match with a stranger...'
                 }
-                className="input py-2.5 flex-1"
+                maxLength={5000}
+                className="w-full py-2.5 bg-transparent text-sm text-ink placeholder:text-ink-muted focus:outline-none disabled:cursor-not-allowed"
               />
-              <GlassButton
+              <button
                 type="submit"
-                variant="primary"
-                disabled={status !== 'connected' || !messageInput.trim()}
-                rightIcon={<Send className="w-4 h-4" />}
+                disabled={chatState !== 'connected' || !messageInput.trim()}
+                aria-label="Send message"
+                className="p-2 rounded-lg text-accent-600 hover:bg-accent-50 disabled:opacity-40 disabled:hover:bg-transparent transition-colors shrink-0"
               >
-                Send
-              </GlassButton>
-            </form>
-          </>
-        )}
-      </GlassCard>
+                <Send className="w-4 h-4" />
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
 
-      {session && (
+      {partner && (
         <SafetyActionModal
-          isOpen={safetyModalOpen}
-          targetId={session.partner.id}
-          targetName={session.partner.displayName || session.partner.username}
-          onClose={() => setSafetyModalOpen(false)}
-          onBlocked={handleBlockPartner}
+          isOpen={reportModalOpen}
+          targetId={partner.id}
+          targetName={partner.displayName || partner.username}
+          onClose={() => setReportModalOpen(false)}
+          onBlocked={() => {
+            sessionIdRef.current = null;
+            setSessionId(null);
+            setPartner(null);
+            updateChatState('idle');
+            setReportModalOpen(false);
+          }}
         />
       )}
     </PageTransition>
   );
 }
+
+export default TextChatPage;

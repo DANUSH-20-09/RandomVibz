@@ -38,12 +38,17 @@ function AppRoutes() {
     <Suspense fallback={<LoadingView fullScreen label="Loading RandomVibz…" />}>
       <Routes>
         <Route element={<Layout />}>
-          {/* Public Light-Glass Pages */}
+          {/* Instant Access Public Chat & Info Pages (no login gate required) */}
           <Route path="/" element={<HomePage />} />
-          <Route path="/login" element={isAuthenticated ? <Navigate to={postAuthRoute} replace /> : <LoginPage />} />
-          <Route path="/signup" element={isAuthenticated ? <Navigate to={postAuthRoute} replace /> : <SignupPage />} />
           <Route path="/match" element={<MatchPage />} />
           <Route path="/explore" element={<Navigate to="/match" replace />} />
+          <Route path="/chat/text" element={<TextChatPage />} />
+          <Route path="/chat/video" element={<VideoChatPage />} />
+
+          {/* Optional Account Auth Pages */}
+          <Route path="/login" element={isAuthenticated ? <Navigate to={postAuthRoute} replace /> : <LoginPage />} />
+          <Route path="/signup" element={isAuthenticated ? <Navigate to={postAuthRoute} replace /> : <SignupPage />} />
+
           <Route path="/membership" element={<MembershipPage />} />
           <Route path="/safety" element={<SafetyPage />} />
           <Route path="/guidelines" element={<GuidelinesPage />} />
@@ -53,18 +58,15 @@ function AppRoutes() {
           <Route path="/privacy" element={<PrivacyPage />} />
           <Route path="/terms" element={<TermsPage />} />
 
-          {/* Authenticated Onboarding Route */}
           <Route
             path="/onboarding"
             element={isAuthenticated ? <OnboardingPage /> : <Navigate to="/login" replace />}
           />
 
-          {/* 18+ Protected Platform Routes */}
+          {/* Account & Billing Pages (require signed account) */}
           <Route element={<ProtectedRoute />}>
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/profile" element={<ProfilePage />} />
-            <Route path="/chat/text" element={<TextChatPage />} />
-            <Route path="/chat/video" element={<VideoChatPage />} />
             <Route path="/subscription" element={<SubscriptionPage />} />
             <Route path="/payment" element={<PaymentPage />} />
             <Route path="/settings" element={<SettingsPage />} />

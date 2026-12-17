@@ -1,4 +1,5 @@
 // Random Vibz Backend - Real-Time WebSocket Signaling & Messaging Handler
+import crypto from 'crypto';
 import { FastifyInstance, FastifyRequest } from 'fastify';
 import { WebSocket } from 'ws';
 import jwt from 'jsonwebtoken';
@@ -142,6 +143,10 @@ export function setupWebSocket(app: FastifyInstance) {
 
   const activeConnections = new Map<string, AuthenticatedWebSocket>();
   const savedPreferences = new Map<string, SavedQueuePref>();
+
+  if (!app.hasDecorator('getOnlineCount')) {
+    app.decorate('getOnlineCount', () => activeConnections.size);
+  }
 
   setupPubSubListeners(pubsub, activeConnections, savedPreferences);
 
@@ -436,55 +441,78 @@ async function handleTextMessage(
   pubsub: PubSubService
 ) {
   const userId = ws.userId!;
+  const trimmed = message.content.trim();
+  if (!trimmed) return;
 
-  const session = await fastify.prisma.textSession.findUnique({
+  // Check active TextSession first, then active VideoSession (supports side-by-side chat during video calls)
+  const textSession = await fastify.prisma.textSession.findUnique({
     where: { id: message.sessionId },
     select: { user1Id: true, user2Id: true, status: true },
   });
 
-  if (!session || session.status !== SessionStatus.ACTIVE) {
-    send(ws, { type: 'ERROR', code: 'SESSION_NOT_FOUND', message: 'Chat session is not active' });
-    return;
-  }
+  if (textSession) {
+    if (textSession.status !== SessionStatus.ACTIVE) {
+      send(ws, { type: 'ERROR', code: 'SESSION_NOT_FOUND', message: 'Chat session is not active' });
+      return;
+    }
+    if (textSession.user1Id !== userId && textSession.user2Id !== userId) {
+      send(ws, { type: 'ERROR', code: 'FORBIDDEN', message: 'Not a participant in this chat' });
+      return;
+    }
 
-  if (session.user1Id !== userId && session.user2Id !== userId) {
-    send(ws, { type: 'ERROR', code: 'FORBIDDEN', message: 'Not a participant in this chat' });
-    return;
-  }
+    const saved = await fastify.prisma.textMessage.create({
+      data: {
+        sessionId: message.sessionId,
+        senderId: userId,
+        content: trimmed,
+      },
+      select: { id: true, senderId: true, content: true, createdAt: true },
+    });
 
-  const trimmed = message.content.trim();
-  if (!trimmed) return;
+    const payloadMessage = {
+      id: saved.id,
+      senderId: saved.senderId,
+      content: saved.content,
+      createdAt: saved.createdAt.toISOString(),
+    };
 
-  const saved = await fastify.prisma.textMessage.create({
-    data: {
+    const partnerId = textSession.user1Id === userId ? textSession.user2Id : textSession.user1Id;
+    send(ws, { type: 'TEXT_MESSAGE', sessionId: message.sessionId, message: payloadMessage });
+    await pubsub.publish(PUBSUB_CHANNELS.TEXT_MESSAGE, {
       sessionId: message.sessionId,
-      senderId: userId,
-      content: trimmed,
-    },
-    select: { id: true, senderId: true, content: true, createdAt: true },
+      recipientId: partnerId,
+      message: payloadMessage,
+    });
+    return;
+  }
+
+  const videoSession = await fastify.prisma.videoSession.findUnique({
+    where: { id: message.sessionId },
+    select: { user1Id: true, user2Id: true, status: true },
   });
 
-  const payloadMessage = {
-    id: saved.id,
-    senderId: saved.senderId,
-    content: saved.content,
-    createdAt: saved.createdAt.toISOString(),
+  if (!videoSession || videoSession.status === SessionStatus.ENDED) {
+    send(ws, { type: 'ERROR', code: 'SESSION_NOT_FOUND', message: 'Session is not active' });
+    return;
+  }
+  if (videoSession.user1Id !== userId && videoSession.user2Id !== userId) {
+    send(ws, { type: 'ERROR', code: 'FORBIDDEN', message: 'Not a participant in this session' });
+    return;
+  }
+
+  const transientMsg = {
+    id: crypto.randomUUID(),
+    senderId: userId,
+    content: trimmed,
+    createdAt: new Date().toISOString(),
   };
 
-  const partnerId = session.user1Id === userId ? session.user2Id : session.user1Id;
-
-  // Echo back to sender
-  send(ws, {
-    type: 'TEXT_MESSAGE',
-    sessionId: message.sessionId,
-    message: payloadMessage,
-  });
-
-  // Deliver exclusively to matched partner
+  const partnerId = videoSession.user1Id === userId ? videoSession.user2Id : videoSession.user1Id;
+  send(ws, { type: 'TEXT_MESSAGE', sessionId: message.sessionId, message: transientMsg });
   await pubsub.publish(PUBSUB_CHANNELS.TEXT_MESSAGE, {
     sessionId: message.sessionId,
     recipientId: partnerId,
-    message: payloadMessage,
+    message: transientMsg,
   });
 }
 

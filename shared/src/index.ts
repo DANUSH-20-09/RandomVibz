@@ -208,6 +208,18 @@ export const MatchPreferencesSchema = z.object({
   country: z.string().length(2).optional(),
   language: z.string().min(2).max(5).optional(),
   girlsOnly: z.boolean().optional(),
+  interests: z.array(z.string().trim().min(1).max(32)).max(10).optional(),
+});
+
+export const GuestAuthSchema = z.object({
+  confirmAdult: z.literal(true, {
+    errorMap: () => ({ message: 'You must confirm you are 18 or older' }),
+  }),
+  acceptTerms: z.literal(true, {
+    errorMap: () => ({ message: 'You must accept the User Agreement' }),
+  }),
+  language: z.string().min(2).max(5).default('en'),
+  country: z.string().length(2).optional(),
 });
 
 export const ReportUserSchema = z.object({
@@ -229,6 +241,7 @@ export type MatchPreferences = z.infer<typeof MatchPreferencesSchema>;
 export type ReportUserInput = z.infer<typeof ReportUserSchema>;
 export type BlockUserInput = z.infer<typeof BlockUserSchema>;
 export type OnboardingInput = z.infer<typeof OnboardingSchema>;
+export type GuestAuthInput = z.infer<typeof GuestAuthSchema>;
 export type ContactSubmissionInput = z.infer<typeof ContactSubmissionSchema>;
 export type UpdateMembershipConfigInput = z.infer<typeof UpdateMembershipConfigSchema>;
 

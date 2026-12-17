@@ -1,12 +1,19 @@
 import { createContext, useContext, ReactNode, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { UserProfile, ApiResponse, OnboardingInput, UpdateProfileInput } from '@randomvibz/shared';
+import {
+  UserProfile,
+  ApiResponse,
+  OnboardingInput,
+  UpdateProfileInput,
+  GuestAuthInput,
+} from '@randomvibz/shared';
 
 interface AuthContextType {
   user: UserProfile | null;
   isAuthenticated: boolean;
   isLoading: boolean;
   googleLogin: (credential: string) => Promise<UserProfile>;
+  startGuestSession: (data: GuestAuthInput) => Promise<{ user: UserProfile; wsToken?: string }>;
   completeOnboarding: (data: OnboardingInput) => Promise<UserProfile>;
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
@@ -78,6 +85,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
   });
 
+  const guestSessionMutation = useMutation({
+    mutationFn: (payload: GuestAuthInput) =>
+      fetchApi<ApiResponse<{ user: UserProfile; wsToken?: string }>>('/auth/guest', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (res) => {
+      if (res.data?.user) {
+        queryClient.setQueryData(['auth', 'me'], res.data.user);
+      }
+    },
+  });
+
   const onboardingMutation = useMutation({
     mutationFn: (payload: OnboardingInput) =>
       fetchApi<ApiResponse<{ user: UserProfile }>>('/auth/onboarding', {
@@ -136,6 +156,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [googleLoginMutation]
   );
 
+  const startGuestSession = useCallback(
+    async (data: GuestAuthInput) => {
+      const res = await guestSessionMutation.mutateAsync(data);
+      return res.data!;
+    },
+    [guestSessionMutation]
+  );
+
   const completeOnboarding = useCallback(
     async (data: OnboardingInput) => {
       const res = await onboardingMutation.mutateAsync(data);
@@ -171,6 +199,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAuthenticated: Boolean(user),
         isLoading: isPending,
         googleLogin,
+        startGuestSession,
         completeOnboarding,
         logout,
         logoutAll,

@@ -155,4 +155,48 @@ describe('useAuth (Google-only + onboarding)', () => {
     await waitFor(() => expect(result.current.isAuthenticated).toBe(false));
     expect(result.current.user).toBeNull();
   });
+
+  it('starts an instant 18+ guest session without mandatory Google login', async () => {
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, data: { user: null } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: {
+            wsToken: 'ws_guest_tok',
+            user: {
+              id: 'g1',
+              username: 'guest_9f2a11c0',
+              displayName: 'Guest',
+              isAdult: true,
+              onboardingCompleted: true,
+              language: 'te',
+              country: null,
+              avatarUrl: null,
+              status: 'ONLINE',
+            },
+          },
+        }),
+      });
+
+    const { result } = renderHook(() => useAuth(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      const res = await result.current.startGuestSession({
+        confirmAdult: true,
+        acceptTerms: true,
+        language: 'te',
+      });
+      expect(res.wsToken).toBe('ws_guest_tok');
+    });
+
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+    expect(result.current.user?.username).toBe('guest_9f2a11c0');
+    expect(result.current.user?.isAdult).toBe(true);
+  });
 });

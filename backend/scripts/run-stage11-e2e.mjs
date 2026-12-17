@@ -341,10 +341,21 @@ try {
   });
   await wsB.waitFor((m) => m.type === 'VIDEO_SIGNAL' && m.signal.type === 'answer');
 
+  // Side-by-side transient text message during an active video session
+  wsA.sendJson({
+    type: 'TEXT_MESSAGE',
+    sessionId: vMatchA.sessionId,
+    content: 'Can you hear me on cam?',
+  });
+  const videoTextByB = await wsB.waitFor(
+    (m) => m.type === 'TEXT_MESSAGE' && m.message.content === 'Can you hear me on cam?'
+  );
+  assert.equal(videoTextByB.sessionId, vMatchB.sessionId);
+
   wsA.sendJson({ type: 'END_SESSION', sessionId: vMatchA.sessionId });
   await wsB.waitFor((m) => m.type === 'SESSION_ENDED' && m.sessionId === vMatchA.sessionId);
   await Promise.all([wsA.close(), wsB.close()]);
-  console.log('7/8 Two-user WebRTC SDP signaling & call teardown verified against Postgres');
+  console.log('7/9 Two-user WebRTC SDP signaling, side-by-side chat & teardown verified');
 
   // 8. Membership Payment Verification (Tampered rejected, Signed accepted) & Admin Controls
   const badSigRes = await fetch(`${BASE_URL}/api/payments/verify`, {
@@ -408,7 +419,63 @@ try {
   assert.equal(patchPrice.status, 200);
   const planCheck = await fetch(`${BASE_URL}/api/membership/plans`).then((r) => r.json());
   assert.equal(planCheck.data.plan.priceCentsUsd, 1299);
-  console.log('8/8 Membership payment signature verification & Admin operations verified');
+  console.log('8/9 Membership payment signature verification & Admin operations verified');
+
+  // 9. Instant 18+ Guest Auth, Honest Online Metrics & Interest Tag Matching
+  const invalidGuestRes = await fetch(`${BASE_URL}/api/auth/guest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirmAdult: false, acceptTerms: true, language: 'te' }),
+  });
+  assert.equal(invalidGuestRes.status, 400);
+
+  const [guest1Res, guest2Res] = await Promise.all([
+    fetch(`${BASE_URL}/api/auth/guest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmAdult: true, acceptTerms: true, language: 'te' }),
+    }),
+    fetch(`${BASE_URL}/api/auth/guest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmAdult: true, acceptTerms: true, language: 'te' }),
+    }),
+  ]);
+  assert.equal(guest1Res.status, 200);
+  assert.equal(guest2Res.status, 200);
+  const g1Data = await guest1Res.json();
+  const g2Data = await guest2Res.json();
+  assert.equal(g1Data.data.user.isAdult, true);
+  assert.ok(g1Data.data.wsToken);
+
+  const wsG1 = await connectWs(g1Data.data.wsToken);
+  const wsG2 = await connectWs(g2Data.data.wsToken);
+  await Promise.all([
+    wsG1.waitFor((m) => m.type === 'HEARTBEAT_ACK'),
+    wsG2.waitFor((m) => m.type === 'HEARTBEAT_ACK'),
+  ]);
+
+  const metricsDuringActive = await fetch(`${BASE_URL}/api/metrics/online`).then((r) => r.json());
+  assert.equal(metricsDuringActive.success, true);
+  assert.ok(metricsDuringActive.data.onlineUsers >= 2);
+
+  wsG1.sendJson({
+    type: 'JOIN_TEXT_QUEUE',
+    preferences: { language: 'te', interests: ['telugu', 'cinema'] },
+  });
+  wsG2.sendJson({
+    type: 'JOIN_TEXT_QUEUE',
+    preferences: { language: 'te', interests: ['cinema', 'music'] },
+  });
+
+  const [gMatch1, gMatch2] = await Promise.all([
+    wsG1.waitFor((m) => m.type === 'MATCH_FOUND'),
+    wsG2.waitFor((m) => m.type === 'MATCH_FOUND'),
+  ]);
+  assert.equal(gMatch1.sessionId, gMatch2.sessionId);
+  await Promise.all([wsG1.close(), wsG2.close()]);
+
+  console.log('9/9 Instant 18+ guest auth, honest online counter & interest matching verified');
   console.log('ALL_STAGE11_E2E_PASSED');
 } finally {
   serverProc.kill('SIGTERM');

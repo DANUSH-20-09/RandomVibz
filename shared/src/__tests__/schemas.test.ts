@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   GoogleAuthSchema,
+  GuestAuthSchema,
+  MatchPreferencesSchema,
   OnboardingSchema,
   UpdateProfileSchema,
   ContactSubmissionSchema,
@@ -94,5 +96,44 @@ describe('@randomvibz/shared schemas', () => {
       },
     });
     expect(res.success).toBe(true);
+  });
+
+  it('validates GuestAuthSchema requiring 18+ confirmation and User Agreement', () => {
+    expect(
+      GuestAuthSchema.safeParse({
+        confirmAdult: true,
+        acceptTerms: true,
+        language: 'te',
+      }).success
+    ).toBe(true);
+
+    expect(
+      GuestAuthSchema.safeParse({
+        confirmAdult: false,
+        acceptTerms: true,
+      }).success
+    ).toBe(false);
+
+    expect(
+      GuestAuthSchema.safeParse({
+        confirmAdult: true,
+        acceptTerms: false,
+      }).success
+    ).toBe(false);
+  });
+
+  it('validates MatchPreferencesSchema optional interests tags array', () => {
+    expect(
+      MatchPreferencesSchema.safeParse({
+        language: 'te',
+        interests: ['telugu', 'music', 'movies'],
+      }).success
+    ).toBe(true);
+
+    expect(
+      MatchPreferencesSchema.safeParse({
+        interests: Array.from({ length: 11 }, (_, i) => `tag${i}`),
+      }).success
+    ).toBe(false);
   });
 });

@@ -1,84 +1,271 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useState, useEffect, useRef, useCallback, FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  Video,
-  VideoOff,
   Mic,
   MicOff,
-  FastForward,
+  Video as VideoIcon,
+  VideoOff,
   PhoneOff,
+  SkipForward,
+  Play,
+  Square,
   Flag,
+  Ban,
+  Send,
+  Globe,
+  Zap,
+  Sparkles,
   RefreshCw,
-  Crown,
+  Tag,
+  X,
+  SlidersHorizontal,
+  ShieldAlert,
   Loader2,
-  AlertCircle,
+  Radio,
 } from 'lucide-react';
-import { ServerMessage, UserProfile } from '@randomvibz/shared';
+import { useAuth } from '../hooks/useAuth';
 import { createAuthenticatedWebSocket } from '../utils/wsClient';
 import { SafetyActionModal } from '../components/SafetyActionModal';
-import { GlassCard, GlassBadge, GlassButton, PageTransition } from '../components/ui';
+import { PageTransition, cn } from '../components/ui';
+import type { ServerMessage, RtcSessionDescriptionPayload, RtcIceCandidatePayload } from '@randomvibz/shared';
 
-type CallLifecycle =
+type CallState =
   | 'idle'
-  | 'searching'
-  | 'connecting'
+  | 'connecting_ws'
+  | 'queued'
+  | 'connecting_peer'
   | 'connected'
   | 'reconnecting'
-  | 'disconnected';
+  | 'partner_disconnected';
 
-interface PartnerInfo extends UserProfile {
+interface PartnerInfo {
+  id: string;
+  username: string;
   displayName?: string | null;
+  country: string | null;
+  language: string;
   premiumBadge?: boolean;
 }
 
-const DEFAULT_ICE: RTCConfiguration = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-  ],
-};
+interface ChatMsg {
+  id: string;
+  senderId: string;
+  content: string;
+  createdAt: string;
+  isSystem?: boolean;
+}
+
+const LANGUAGE_OPTIONS = [
+  { code: '', label: 'Smart Match (Any)' },
+  { code: 'en', label: 'English' },
+  { code: 'te', label: 'Telugu' },
+  { code: 'hi', label: 'Hindi' },
+  { code: 'ta', label: 'Tamil' },
+  { code: 'kn', label: 'Kannada' },
+  { code: 'ml', label: 'Malayalam' },
+  { code: 'bn', label: 'Bengali' },
+  { code: 'mr', label: 'Marathi' },
+  { code: 'ur', label: 'Urdu' },
+  { code: 'es', label: 'Spanish' },
+];
 
 export function VideoChatPage() {
+  const { user, isAuthenticated, startGuestSession } = useAuth();
   const [searchParams] = useSearchParams();
 
-  const [lifecycle, setLifecycle] = useState<CallLifecycle>('idle');
+  const initialLang = searchParams.get('lang') ?? user?.language ?? '';
+  const initialInterests = (searchParams.get('interests') || '')
+    .split(',')
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean)
+    .slice(0, 10);
+  const wantsAutoStart = searchParams.get('autostart') === '1';
+
+  const [callState, setCallState] = useState<CallState>('idle');
+  const callStateRef = useRef<CallState>('idle');
+  const updateCallState = useCallback((next: CallState) => {
+    callStateRef.current = next;
+    setCallState(next);
+  }, []);
+
   const [partner, setPartner] = useState<PartnerInfo | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [micEnabled, setMicEnabled] = useState(true);
-  const [camEnabled, setCamEnabled] = useState(true);
-  const [permissionState, setPermissionState] = useState<'pending' | 'granted' | 'denied'>('pending');
-  const [error, setError] = useState('');
-  const [safetyModalOpen, setSafetyModalOpen] = useState(false);
+  const sessionIdRef = useRef<string | null>(null);
 
-  const [language, setLanguage] = useState(searchParams.get('lang') || 'en');
-  const [country, setCountry] = useState(searchParams.get('country') || '');
-  const girlsOnly = searchParams.get('girlsOnly') === '1';
+  const [language, setLanguage] = useState<string>(initialLang);
+  const [interests, setInterests] = useState<string[]>(initialInterests);
+  const [tagDraft, setTagDraft] = useState('');
+  const [girlsOnly, setGirlsOnly] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
 
-  const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
-  const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
-  const [selectedCam, setSelectedCam] = useState('');
-  const [selectedMic, setSelectedMic] = useState('');
+  const [isMicOn, setIsMicOn] = useState(true);
+  const [isCamOn, setIsCamOn] = useState(true);
+  const [mediaReady, setMediaReady] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [wsError, setWsError] = useState<string | null>(null);
+  const [isStartingGuest, setIsStartingGuest] = useState(false);
+
+  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedVideoId, setSelectedVideoId] = useState<string>('');
+  const [selectedAudioId, setSelectedAudioId] = useState<string>('');
+
+  const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [messageInput, setMessageInput] = useState('');
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [guestAdultChecked, setGuestAdultChecked] = useState(Boolean(user?.isAdult));
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const iceConfigRef = useRef<RTCConfiguration>(DEFAULT_ICE);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
-  const sessionIdRef = useRef<string | null>(null);
-  const mountedRef = useRef(true);
-  const autoSearchOnWsOpenRef = useRef(false);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const feedContainerRef = useRef<HTMLDivElement | null>(null);
+  const autoStartTriggeredRef = useRef(false);
 
-  // Sync ref for async signal callbacks
+  const languageRef = useRef(language);
+  const interestsRef = useRef(interests);
+  const girlsOnlyRef = useRef(girlsOnly);
   useEffect(() => {
-    sessionIdRef.current = sessionId;
-  }, [sessionId]);
+    languageRef.current = language;
+  }, [language]);
+  useEffect(() => {
+    interestsRef.current = interests;
+  }, [interests]);
+  useEffect(() => {
+    girlsOnlyRef.current = girlsOnly;
+  }, [girlsOnly]);
 
-  const stopPeerConnection = useCallback(() => {
+  const appendSystemMessage = useCallback((text: string) => {
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        senderId: 'system',
+        content: text,
+        createdAt: new Date().toISOString(),
+        isSystem: true,
+      },
+    ]);
+  }, []);
+
+  useEffect(() => {
+    if (feedContainerRef.current && messages.length > 0) {
+      feedContainerRef.current.scrollTop = feedContainerRef.current.scrollHeight;
+    }
+  }, [messages]);
+
+  const refreshDevices = useCallback(async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const vids = devices.filter((d) => d.kind === 'videoinput');
+      const auds = devices.filter((d) => d.kind === 'audioinput');
+      setVideoDevices(vids);
+      setAudioDevices(auds);
+      if (vids.length > 0 && !selectedVideoId) {
+        setSelectedVideoId(vids[0].deviceId);
+      }
+      if (auds.length > 0 && !selectedAudioId) {
+        setSelectedAudioId(auds[0].deviceId);
+      }
+    } catch {
+      // Ignore enumerate failure on restricted environments
+    }
+  }, [selectedAudioId, selectedVideoId]);
+
+  const stopMediaTracks = useCallback(() => {
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = null;
+    }
+    if (localVideoRef.current) {
+      localVideoRef.current.srcObject = null;
+    }
+    setMediaReady(false);
+  }, []);
+
+  const requestMedia = useCallback(
+    async (videoId?: string, audioId?: string): Promise<MediaStream | null> => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setMediaError('Camera and microphone access requires HTTPS or a modern browser.');
+        return null;
+      }
+
+      setMediaError(null);
+      try {
+        // Clean previous stream cleanly before re-acquiring selected hardware
+        if (localStreamRef.current) {
+          localStreamRef.current.getTracks().forEach((t) => t.stop());
+        }
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: videoId
+            ? { deviceId: { exact: videoId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+            : { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: {
+            ...(audioId ? { deviceId: { exact: audioId } } : {}),
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+
+        localStreamRef.current = stream;
+        if (localVideoRef.current) {
+          localVideoRef.current.srcObject = stream;
+        }
+
+        // Preserve mute/cam toggles across device swaps
+        stream.getAudioTracks().forEach((t) => {
+          t.enabled = isMicOn;
+        });
+        stream.getVideoTracks().forEach((t) => {
+          t.enabled = isCamOn;
+        });
+
+        // Swap live tracks if a peer connection is active
+        if (pcRef.current) {
+          const senders = pcRef.current.getSenders();
+          const newV = stream.getVideoTracks()[0];
+          const newA = stream.getAudioTracks()[0];
+          if (newV) {
+            const vSender = senders.find((s) => s.track?.kind === 'video');
+            if (vSender) await vSender.replaceTrack(newV);
+          }
+          if (newA) {
+            const aSender = senders.find((s) => s.track?.kind === 'audio');
+            if (aSender) await aSender.replaceTrack(newA);
+          }
+        }
+
+        setMediaReady(true);
+        void refreshDevices();
+        return stream;
+      } catch (err) {
+        const msg =
+          err instanceof DOMException && err.name === 'NotAllowedError'
+            ? 'Camera or microphone permission was denied. Enable permissions in your browser address bar and tap Retry.'
+            : 'Unable to access your camera or microphone. Check that another app is not using them.';
+        setMediaError(msg);
+        setMediaReady(false);
+        return null;
+      }
+    },
+    [isCamOn, isMicOn, refreshDevices]
+  );
+
+  const cleanupPeerConnection = useCallback(() => {
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
     if (pcRef.current) {
       pcRef.current.onicecandidate = null;
       pcRef.current.ontrack = null;
+      pcRef.current.onconnectionstatechange = null;
       pcRef.current.oniceconnectionstatechange = null;
       pcRef.current.close();
       pcRef.current = null;
@@ -89,690 +276,1121 @@ export function VideoChatPage() {
     }
   }, []);
 
-  const stopLocalMedia = useCallback(() => {
-    if (localStreamRef.current) {
-      for (const track of localStreamRef.current.getTracks()) {
-        track.stop();
-      }
-      localStreamRef.current = null;
-    }
-    if (localVideoRef.current) {
-      localVideoRef.current.srcObject = null;
-    }
-  }, []);
-
-  // Load TURN credentials
-  useEffect(() => {
-    fetch('/api/webrtc/turn', { credentials: 'include' })
-      .then((res) => res.json())
-      .then((json) => {
-        if (json?.success && Array.isArray(json.data?.urls) && json.data.urls.length > 0) {
-          const turnServers: RTCIceServer[] = json.data.urls.map((url: string) =>
-            url.startsWith('turn:') || url.startsWith('turns:')
-              ? { urls: url, username: json.data.username, credential: json.data.credential }
-              : { urls: url }
-          );
-          iceConfigRef.current = { iceServers: turnServers };
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  // Acquire Camera & Microphone cleanly
-  const requestMedia = useCallback(async (camId?: string, micId?: string) => {
+  const fetchIceServers = useCallback(async (): Promise<RTCIceServer[]> => {
     try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('Camera and microphone access requires HTTPS or a modern browser.');
+      const res = await fetch('/api/webrtc/turn', { credentials: 'include' });
+      const data = await res.json();
+      if (data?.success && data?.data?.urls) {
+        return [
+          {
+            urls: data.data.urls,
+            username: data.data.username,
+            credential: data.data.credential,
+          },
+        ];
       }
-
-      if (localStreamRef.current) {
-        for (const t of localStreamRef.current.getTracks()) t.stop();
-      }
-
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: camId
-          ? { deviceId: { exact: camId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-          : { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
-        audio: micId
-          ? {
-              deviceId: { exact: micId },
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            }
-          : {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
-      });
-
-      if (!mountedRef.current) {
-        for (const t of stream.getTracks()) t.stop();
-        return null;
-      }
-
-      localStreamRef.current = stream;
-      setError('');
-      setPermissionState('granted');
-      setCamEnabled(true);
-      setMicEnabled(true);
-
-      if (localVideoRef.current) {
-        localVideoRef.current.srcObject = stream;
-      }
-
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      setCameras(devices.filter((d) => d.kind === 'videoinput'));
-      setMics(devices.filter((d) => d.kind === 'audioinput'));
-
-      return stream;
-    } catch (err) {
-      setPermissionState('denied');
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Camera or microphone permission denied. Please enable access in browser site settings.'
-      );
-      return null;
+    } catch {
+      // Fallback to public STUN if TURN endpoint temporarily unreachable
     }
+    return [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
   }, []);
-
-  const sendSignal = useCallback(
-    (
-      targetSessionId: string,
-      type: 'offer' | 'answer' | 'ice-candidate' | 'end',
-      payload: unknown
-    ) => {
-      if (wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(
-          JSON.stringify({
-            type: 'VIDEO_SIGNAL',
-            sessionId: targetSessionId,
-            signal: { type, payload },
-          })
-        );
-      }
-    },
-    []
-  );
 
   const setupPeerConnection = useCallback(
-    (activeSessionId: string, isInitiator: boolean) => {
-      stopPeerConnection();
-
-      const pc = new RTCPeerConnection(iceConfigRef.current);
+    async (activeSessionId: string, isInitiator: boolean) => {
+      cleanupPeerConnection();
+      const iceServers = await fetchIceServers();
+      const pc = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 6 });
       pcRef.current = pc;
 
-      const stream = localStreamRef.current;
+      let stream = localStreamRef.current;
+      if (!stream) {
+        stream = await requestMedia(selectedVideoId || undefined, selectedAudioId || undefined);
+      }
       if (stream) {
-        for (const track of stream.getTracks()) {
-          pc.addTrack(track, stream);
-        }
+        stream.getTracks().forEach((track) => {
+          pc.addTrack(track, stream!);
+        });
       }
 
       pc.ontrack = (event) => {
-        if (remoteVideoRef.current && event.streams[0]) {
-          remoteVideoRef.current.srcObject = event.streams[0];
+        const remoteStream = event.streams[0];
+        if (remoteStream && remoteVideoRef.current) {
+          remoteVideoRef.current.srcObject = remoteStream;
         }
       };
 
       pc.onicecandidate = (event) => {
-        if (event.candidate) {
-          sendSignal(activeSessionId, 'ice-candidate', event.candidate.toJSON());
+        if (event.candidate && wsRef.current?.readyState === WebSocket.OPEN) {
+          wsRef.current.send(
+            JSON.stringify({
+              type: 'VIDEO_SIGNAL',
+              sessionId: activeSessionId,
+              signal: {
+                type: 'ice-candidate',
+                payload: event.candidate.toJSON(),
+              },
+            })
+          );
         }
       };
 
-      pc.oniceconnectionstatechange = () => {
-        const state = pc.iceConnectionState;
-        if (state === 'connected' || state === 'completed') {
-          setLifecycle('connected');
+      pc.onconnectionstatechange = () => {
+        const state = pc.connectionState;
+        if (state === 'connected') {
+          updateCallState('connected');
+          if (reconnectTimerRef.current) {
+            clearTimeout(reconnectTimerRef.current);
+            reconnectTimerRef.current = null;
+          }
         } else if (state === 'disconnected') {
-          setLifecycle('reconnecting');
-          try {
-            pc.restartIce();
-          } catch {
-            // Browser may not support restartIce
+          if (callStateRef.current === 'connected') {
+            updateCallState('reconnecting');
+            reconnectTimerRef.current = setTimeout(() => {
+              if (pcRef.current && pcRef.current.connectionState === 'disconnected') {
+                try {
+                  pcRef.current.restartIce();
+                } catch {
+                  // Ignore if peer closed during restart
+                }
+              }
+            }, 3000);
           }
         } else if (state === 'failed') {
-          setLifecycle('reconnecting');
-          try {
-            pc.restartIce();
-          } catch {
-            setLifecycle('disconnected');
+          if (callStateRef.current === 'connected' || callStateRef.current === 'reconnecting') {
+            updateCallState('reconnecting');
+            try {
+              pcRef.current?.restartIce();
+            } catch {
+              // Ignore
+            }
           }
-        } else if (state === 'closed') {
-          setLifecycle('disconnected');
         }
       };
 
       if (isInitiator) {
-        void (async () => {
-          try {
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            sendSignal(activeSessionId, 'offer', offer);
-          } catch (err) {
-            setError(err instanceof Error ? err.message : 'Unable to create call offer.');
-          }
-        })();
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+          wsRef.current.send(
+            JSON.stringify({
+              type: 'VIDEO_SIGNAL',
+              sessionId: activeSessionId,
+              signal: {
+                type: 'offer',
+                payload: offer,
+              },
+            })
+          );
+        }
       }
-
-      return pc;
     },
-    [sendSignal, stopPeerConnection]
+    [cleanupPeerConnection, fetchIceServers, requestMedia, selectedAudioId, selectedVideoId, updateCallState]
   );
 
-  const handleServerMessage = useCallback(
-    async (msg: ServerMessage) => {
-      if (msg.type === 'QUEUE_JOINED' && msg.queueType === 'video') {
-        setLifecycle('searching');
+  const sendJoinVideoQueue = useCallback((socket: WebSocket) => {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    socket.send(
+      JSON.stringify({
+        type: 'JOIN_VIDEO_QUEUE',
+        preferences: {
+          ...(languageRef.current ? { language: languageRef.current } : {}),
+          ...(interestsRef.current.length > 0 ? { interests: interestsRef.current } : {}),
+          ...(girlsOnlyRef.current ? { girlsOnly: true } : {}),
+        },
+      })
+    );
+  }, []);
+
+  const connectAndQueue = useCallback(async () => {
+    setWsError(null);
+
+    // Ensure 18+ session exists without ever forcing a sign-up page redirect
+    if (!isAuthenticated || !user?.isAdult) {
+      if (!guestAdultChecked && !wantsAutoStart) {
+        setWsError('Please confirm you are 18+ before starting.');
         return;
       }
-
-      if (msg.type === 'MATCH_FOUND' && msg.isVideo) {
-        autoSearchOnWsOpenRef.current = false;
-        setSessionId(msg.sessionId);
-        sessionIdRef.current = msg.sessionId;
-        setPartner({
-          id: msg.partner.id,
-          username: msg.partner.username,
-          displayName: msg.partner.displayName,
-          avatarUrl: msg.partner.avatarUrl,
-          country: msg.partner.country,
-          language: msg.partner.language,
-          premiumBadge: msg.partner.premiumBadge,
-          status: 'ONLINE',
+      setIsStartingGuest(true);
+      try {
+        await startGuestSession({
+          confirmAdult: true,
+          acceptTerms: true,
+          language: languageRef.current || 'en',
         });
-        setLifecycle('connecting');
-        setupPeerConnection(msg.sessionId, Boolean(msg.isInitiator));
+      } catch (err) {
+        setIsStartingGuest(false);
+        setWsError(err instanceof Error ? err.message : 'Unable to start guest session.');
         return;
       }
+      setIsStartingGuest(false);
+    }
 
-      if (msg.type === 'VIDEO_SIGNAL') {
-        if (msg.sessionId !== sessionIdRef.current) return;
-        const pc = pcRef.current;
-        if (!pc) return;
-
-        if (msg.signal.type === 'offer') {
-          const desc = msg.signal.payload as RTCSessionDescriptionInit;
-          await pc.setRemoteDescription(new RTCSessionDescription(desc));
-          for (const ice of pendingIceRef.current) {
-            await pc.addIceCandidate(new RTCIceCandidate(ice));
-          }
-          pendingIceRef.current = [];
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          sendSignal(msg.sessionId, 'answer', answer);
-          return;
-        }
-
-        if (msg.signal.type === 'answer') {
-          const desc = msg.signal.payload as RTCSessionDescriptionInit;
-          await pc.setRemoteDescription(new RTCSessionDescription(desc));
-          for (const ice of pendingIceRef.current) {
-            await pc.addIceCandidate(new RTCIceCandidate(ice));
-          }
-          pendingIceRef.current = [];
-          setLifecycle('connected');
-          return;
-        }
-
-        if (msg.signal.type === 'ice-candidate' && msg.signal.payload) {
-          const candidate = msg.signal.payload as RTCIceCandidateInit;
-          if (pc.remoteDescription) {
-            await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
-          } else {
-            pendingIceRef.current.push(candidate);
-          }
-          return;
-        }
-
-        if (msg.signal.type === 'end') {
-          stopPeerConnection();
-          setPartner(null);
-          setSessionId(null);
-          setLifecycle('disconnected');
-        }
-        return;
-      }
-
-      if (msg.type === 'PARTNER_DISCONNECTED' || msg.type === 'SESSION_ENDED') {
-        stopPeerConnection();
-        setPartner(null);
-        setSessionId(null);
-        setLifecycle('disconnected');
-        return;
-      }
-
-      if (msg.type === 'USER_BLOCKED') {
-        stopPeerConnection();
-        setSafetyModalOpen(false);
-        setPartner(null);
-        setSessionId(null);
-        setLifecycle('idle');
-        return;
-      }
-
-      if (msg.type === 'ERROR') {
-        setError(msg.message);
-        if (msg.code === 'GIRLS_ONLY_NOT_ELIGIBLE') {
-          setLifecycle('idle');
-        }
-      }
-    },
-    [sendSignal, setupPeerConnection, stopPeerConnection]
-  );
-
-  const startSearching = useCallback(async () => {
-    setError('');
+    // Request camera + microphone preview if not already active
     if (!localStreamRef.current) {
-      const stream = await requestMedia(selectedCam || undefined, selectedMic || undefined);
+      const stream = await requestMedia(selectedVideoId || undefined, selectedAudioId || undefined);
       if (!stream) return;
     }
 
-    const prefs = {
-      language: language || undefined,
-      country: country || undefined,
-      girlsOnly: girlsOnly || undefined,
-    };
-
-    autoSearchOnWsOpenRef.current = true;
-    setLifecycle('searching');
-
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'JOIN_VIDEO_QUEUE', preferences: prefs }));
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      cleanupPeerConnection();
+      setPartner(null);
+      sessionIdRef.current = null;
+      setSessionId(null);
+      updateCallState('queued');
+      sendJoinVideoQueue(wsRef.current);
       return;
     }
 
+    updateCallState('connecting_ws');
     try {
       const ws = await createAuthenticatedWebSocket();
-      if (!mountedRef.current) {
-        ws.close();
-        return;
-      }
       wsRef.current = ws;
 
       ws.onopen = () => {
-        if (autoSearchOnWsOpenRef.current) {
-          ws.send(JSON.stringify({ type: 'JOIN_VIDEO_QUEUE', preferences: prefs }));
+        setWsError(null);
+        updateCallState('queued');
+        sendJoinVideoQueue(ws);
+      };
+
+      ws.onmessage = async (event) => {
+        try {
+          const msg = JSON.parse(event.data as string) as ServerMessage;
+          switch (msg.type) {
+            case 'QUEUE_JOINED':
+              updateCallState('queued');
+              break;
+
+            case 'MATCH_FOUND': {
+              sessionIdRef.current = msg.sessionId;
+              setSessionId(msg.sessionId);
+              setPartner(msg.partner);
+              setMessages([]);
+              updateCallState('connecting_peer');
+              appendSystemMessage(
+                `Matched with ${msg.partner.displayName || msg.partner.username}. Say hi!`
+              );
+              await setupPeerConnection(msg.sessionId, Boolean(msg.isInitiator));
+              break;
+            }
+
+            case 'VIDEO_SIGNAL': {
+              const pc = pcRef.current;
+              if (!pc || msg.sessionId !== sessionIdRef.current) return;
+
+              if (msg.signal.type === 'offer') {
+                await pc.setRemoteDescription(
+                  new RTCSessionDescription(msg.signal.payload as RtcSessionDescriptionPayload)
+                );
+                for (const ice of pendingIceRef.current) {
+                  await pc.addIceCandidate(new RTCIceCandidate(ice));
+                }
+                pendingIceRef.current = [];
+
+                const answer = await pc.createAnswer();
+                await pc.setLocalDescription(answer);
+                ws.send(
+                  JSON.stringify({
+                    type: 'VIDEO_SIGNAL',
+                    sessionId: msg.sessionId,
+                    signal: { type: 'answer', payload: answer },
+                  })
+                );
+              } else if (msg.signal.type === 'answer') {
+                await pc.setRemoteDescription(
+                  new RTCSessionDescription(msg.signal.payload as RtcSessionDescriptionPayload)
+                );
+                for (const ice of pendingIceRef.current) {
+                  await pc.addIceCandidate(new RTCIceCandidate(ice));
+                }
+                pendingIceRef.current = [];
+              } else if (msg.signal.type === 'ice-candidate' && msg.signal.payload) {
+                const candidate = msg.signal.payload as RtcIceCandidatePayload;
+                if (pc.remoteDescription) {
+                  await pc.addIceCandidate(new RTCIceCandidate(candidate));
+                } else {
+                  pendingIceRef.current.push(candidate as RTCIceCandidateInit);
+                }
+              }
+              break;
+            }
+
+            case 'TEXT_MESSAGE': {
+              if (msg.sessionId !== sessionIdRef.current) return;
+              setMessages((prev) => {
+                if (prev.some((m) => m.id === msg.message.id)) return prev;
+                return [...prev, msg.message];
+              });
+              break;
+            }
+
+            case 'PARTNER_DISCONNECTED': {
+              cleanupPeerConnection();
+              sessionIdRef.current = null;
+              setSessionId(null);
+              setPartner(null);
+              updateCallState('partner_disconnected');
+              appendSystemMessage('Stranger has disconnected. Press Next or Start (Esc) for someone new.');
+              break;
+            }
+
+            case 'SESSION_ENDED': {
+              cleanupPeerConnection();
+              sessionIdRef.current = null;
+              setSessionId(null);
+              setPartner(null);
+              if (callStateRef.current !== 'queued') {
+                updateCallState('idle');
+              }
+              break;
+            }
+
+            case 'USER_BLOCKED': {
+              cleanupPeerConnection();
+              sessionIdRef.current = null;
+              setSessionId(null);
+              setPartner(null);
+              updateCallState('idle');
+              appendSystemMessage('User blocked. They will never be matched with you again.');
+              break;
+            }
+
+            case 'ERROR': {
+              setWsError(msg.message);
+              if (msg.code === 'SESSION_REPLACED') {
+                cleanupPeerConnection();
+                updateCallState('idle');
+              }
+              break;
+            }
+          }
+        } catch {
+          // Ignore malformed non-JSON frame
         }
       };
 
-      ws.onmessage = (event) => {
-        try {
-          const parsed = JSON.parse(event.data) as ServerMessage;
-          void handleServerMessage(parsed);
-        } catch {
-          // Ignore malformed WS message
-        }
+      ws.onerror = () => {
+        setWsError('Could not reach the real-time server. Check your connection and try again.');
+        updateCallState('idle');
       };
 
       ws.onclose = () => {
-        if (!mountedRef.current) return;
-        setLifecycle((prev) => (prev === 'connected' ? 'reconnecting' : prev));
+        wsRef.current = null;
+        if (callStateRef.current !== 'idle' && callStateRef.current !== 'partner_disconnected') {
+          cleanupPeerConnection();
+          sessionIdRef.current = null;
+          setSessionId(null);
+          setPartner(null);
+          updateCallState('idle');
+        }
       };
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to connect signaling server.');
-      setLifecycle('idle');
+      setWsError(err instanceof Error ? err.message : 'Unable to establish WebSocket connection.');
+      updateCallState('idle');
     }
-  }, [country, girlsOnly, handleServerMessage, language, requestMedia, selectedCam, selectedMic]);
+  }, [
+    appendSystemMessage,
+    cleanupPeerConnection,
+    guestAdultChecked,
+    isAuthenticated,
+    requestMedia,
+    selectedAudioId,
+    selectedVideoId,
+    sendJoinVideoQueue,
+    setupPeerConnection,
+    startGuestSession,
+    updateCallState,
+    user?.isAdult,
+    wantsAutoStart,
+  ]);
 
-  // Pre-call local preview + clean shutdown on unmount (never depend on session state)
+  const handleNext = useCallback(() => {
+    cleanupPeerConnection();
+    const curSession = sessionIdRef.current;
+    sessionIdRef.current = null;
+    setSessionId(null);
+    setPartner(null);
+    setMessages([]);
+    updateCallState('queued');
+
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      if (curSession) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'NEXT_USER',
+            sessionId: curSession,
+          })
+        );
+      } else {
+        sendJoinVideoQueue(wsRef.current);
+      }
+    } else {
+      void connectAndQueue();
+    }
+  }, [cleanupPeerConnection, connectAndQueue, sendJoinVideoQueue, updateCallState]);
+
+  const handleEndCall = useCallback(() => {
+    cleanupPeerConnection();
+    const curSession = sessionIdRef.current;
+    sessionIdRef.current = null;
+    setSessionId(null);
+    setPartner(null);
+
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      if (curSession) {
+        wsRef.current.send(JSON.stringify({ type: 'END_SESSION', sessionId: curSession }));
+      } else {
+        wsRef.current.send(JSON.stringify({ type: 'LEAVE_QUEUE' }));
+      }
+    }
+    updateCallState('idle');
+    appendSystemMessage('Chat ended. Press Start (Esc) whenever you are ready to match again.');
+  }, [appendSystemMessage, cleanupPeerConnection, updateCallState]);
+
+  const handlePrimaryEscAction = useCallback(() => {
+    const cur = callStateRef.current;
+    if (cur === 'idle' || cur === 'partner_disconnected') {
+      void connectAndQueue();
+    } else if (cur === 'queued' || cur === 'connecting_ws' || cur === 'connecting_peer') {
+      handleEndCall();
+    } else if (cur === 'connected' || cur === 'reconnecting') {
+      handleNext();
+    }
+  }, [connectAndQueue, handleEndCall, handleNext]);
+
+  // Initial mount: initialize local preview cleanly after StrictMode settle, optionally autostart queue
   useEffect(() => {
-    mountedRef.current = true;
-    const autostart = searchParams.get('autostart') === '1';
-    const initTimer = setTimeout(() => {
+    const timer = setTimeout(() => {
+      void refreshDevices();
       void requestMedia().then((stream) => {
-        if (stream && mountedRef.current && autostart) {
-          void startSearching();
+        if (stream && wantsAutoStart && !autoStartTriggeredRef.current) {
+          autoStartTriggeredRef.current = true;
+          void connectAndQueue();
         }
       });
     }, 0);
 
     return () => {
-      clearTimeout(initTimer);
-      mountedRef.current = false;
-      stopPeerConnection();
-      stopLocalMedia();
-      const ws = wsRef.current;
-      if (ws) {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'LEAVE_QUEUE' }));
-        }
-        ws.close();
-      }
-      wsRef.current = null;
+      clearTimeout(timer);
     };
+    // Run only once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Unmount cleanup ONLY (`[]`) — releases camera, mic, peer connection, and socket immediately
+  useEffect(() => {
+    return () => {
+      cleanupPeerConnection();
+      stopMediaTracks();
+      if (wsRef.current) {
+        if (wsRef.current.readyState === WebSocket.OPEN) {
+          if (sessionIdRef.current) {
+            wsRef.current.send(JSON.stringify({ type: 'END_SESSION', sessionId: sessionIdRef.current }));
+          } else {
+            wsRef.current.send(JSON.stringify({ type: 'LEAVE_QUEUE' }));
+          }
+        }
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  }, [cleanupPeerConnection, stopMediaTracks]);
+
+  // Escape keyboard shortcut matching Omegle / Umingle workflow
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (reportModalOpen) {
+        setReportModalOpen(false);
+        return;
+      }
+      if (filterOpen) {
+        setFilterOpen(false);
+        return;
+      }
+      e.preventDefault();
+      handlePrimaryEscAction();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [filterOpen, handlePrimaryEscAction, reportModalOpen]);
+
   const toggleMic = () => {
-    const next = !micEnabled;
+    const next = !isMicOn;
+    setIsMicOn(next);
     localStreamRef.current?.getAudioTracks().forEach((t) => {
       t.enabled = next;
     });
-    setMicEnabled(next);
   };
 
   const toggleCam = () => {
-    const next = !camEnabled;
+    const next = !isCamOn;
+    setIsCamOn(next);
     localStreamRef.current?.getVideoTracks().forEach((t) => {
       t.enabled = next;
     });
-    setCamEnabled(next);
   };
 
-  const handleNext = () => {
-    stopPeerConnection();
-    const prevSession = sessionIdRef.current;
-    setPartner(null);
-    setSessionId(null);
-    setLifecycle('searching');
-
-    if (prevSession && wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'NEXT_USER', sessionId: prevSession }));
-    } else {
-      void startSearching();
+  const flipCamera = () => {
+    if (videoDevices.length < 2) {
+      void requestMedia(selectedVideoId || undefined, selectedAudioId || undefined);
+      return;
+    }
+    const idx = videoDevices.findIndex((d) => d.deviceId === selectedVideoId);
+    const nextDev = videoDevices[(idx + 1) % videoDevices.length];
+    if (nextDev) {
+      setSelectedVideoId(nextDev.deviceId);
+      void requestMedia(nextDev.deviceId, selectedAudioId || undefined);
     }
   };
 
-  const handleEndCall = () => {
-    autoSearchOnWsOpenRef.current = false;
-    stopPeerConnection();
-    const prevSession = sessionIdRef.current;
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      if (prevSession) {
-        wsRef.current.send(JSON.stringify({ type: 'END_SESSION', sessionId: prevSession }));
-      } else {
-        wsRef.current.send(JSON.stringify({ type: 'LEAVE_QUEUE' }));
-      }
-    }
-    setPartner(null);
-    setSessionId(null);
-    setLifecycle('idle');
+  const handleSendText = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = messageInput.trim();
+    if (!trimmed || !sessionId || wsRef.current?.readyState !== WebSocket.OPEN) return;
+
+    wsRef.current.send(
+      JSON.stringify({
+        type: 'TEXT_MESSAGE',
+        sessionId,
+        content: trimmed,
+      })
+    );
+    setMessageInput('');
   };
 
   const handleBlockPartner = () => {
-    if (!partner) return;
-    stopPeerConnection();
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'BLOCK_USER', targetId: partner.id }));
-    }
-    setSafetyModalOpen(false);
-    setPartner(null);
+    if (!partner || wsRef.current?.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(JSON.stringify({ type: 'BLOCK_USER', targetId: partner.id }));
+    cleanupPeerConnection();
+    sessionIdRef.current = null;
     setSessionId(null);
-    setLifecycle('idle');
+    setPartner(null);
+    updateCallState('idle');
   };
 
+  const addInterest = (raw: string) => {
+    const clean = raw.trim().toLowerCase().replace(/[^a-z0-9_ -]/g, '');
+    if (!clean) return;
+    setInterests((prev) => (prev.includes(clean) || prev.length >= 10 ? prev : [...prev, clean]));
+  };
+
+  const handleTagKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' || e.key === ',') {
+      e.preventDefault();
+      addInterest(tagDraft);
+      setTagDraft('');
+    }
+  };
+
+  const statusHeadline = (() => {
+    if (wsError) return wsError;
+    switch (callState) {
+      case 'connecting_ws':
+        return 'Connecting to RandomVibz matching server...';
+      case 'queued':
+        return language
+          ? `Searching for ${LANGUAGE_OPTIONS.find((l) => l.code === language)?.label || language} speakers...`
+          : 'Searching for a random partner...';
+      case 'connecting_peer':
+        return 'Partner found — establishing live WebRTC video...';
+      case 'connected':
+        return `Connected with ${partner?.displayName || partner?.username || 'Stranger'}`;
+      case 'reconnecting':
+        return 'Connection interrupted — attempting to reconnect...';
+      case 'partner_disconnected':
+        return 'Stranger has disconnected. Press Start / Next (Esc) for someone new.';
+      default:
+        return 'Press Start (or Esc) to connect with someone new.';
+    }
+  })();
+
+  const isInActiveOrSearching =
+    callState === 'queued' ||
+    callState === 'connecting_ws' ||
+    callState === 'connecting_peer' ||
+    callState === 'connected' ||
+    callState === 'reconnecting';
+
+  const currentLangLabel = LANGUAGE_OPTIONS.find((l) => l.code === language)?.label || 'Smart Match';
+
   return (
-    <PageTransition className="max-w-5xl mx-auto space-y-5">
-      {/* Top Status & Partner Card */}
-      <GlassCard variant="elevated" padding="sm" className="px-5 py-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="w-9 h-9 rounded-2xl bg-accent-50 border border-accent-200 flex items-center justify-center">
-              <Video className="w-4 h-4 text-accent-600" />
-            </span>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="font-display font-bold text-base text-ink">
-                  {partner ? partner.displayName || partner.username : 'One-to-One Video Call'}
-                </h1>
-                {partner?.premiumBadge && (
-                  <GlassBadge tone="accent">
-                    <Crown className="w-3 h-3" /> Plus
-                  </GlassBadge>
+    <PageTransition className="flex-1 min-h-0 flex flex-col w-full max-w-[1440px] mx-auto px-3 sm:px-5 pb-2">
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(360px,45%)_1fr] gap-3">
+        {/* LEFT COLUMN: Stacked Stranger Video (top) + Local Camera Preview (bottom) */}
+        <div className="grid grid-rows-2 gap-3 h-[500px] sm:h-[580px] lg:h-full min-h-0">
+          {/* Remote Stranger Video Feed */}
+          <div className="relative rounded-2xl overflow-hidden bg-[#4A4A4C] border border-white/50 shadow-glass-md flex items-center justify-center">
+            <video
+              ref={remoteVideoRef}
+              autoPlay
+              playsInline
+              className={cn(
+                'w-full h-full object-cover transition-opacity duration-300',
+                callState === 'connected' || callState === 'reconnecting' ? 'opacity-100' : 'opacity-0'
+              )}
+            />
+
+            {/* Remote Waiting / Searching / Idle Overlay */}
+            {callState !== 'connected' && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-[#4D4D50] to-[#3B3B3E] text-white">
+                {callState === 'queued' || callState === 'connecting_ws' || callState === 'connecting_peer' ? (
+                  <div className="flex flex-col items-center gap-3">
+                    <div className="relative w-14 h-14 rounded-full bg-white/10 border border-white/25 flex items-center justify-center">
+                      <Radio className="w-7 h-7 text-accent-300 animate-pulse" />
+                    </div>
+                    <p className="text-sm font-medium text-white/95 max-w-xs">{statusHeadline}</p>
+                  </div>
+                ) : callState === 'reconnecting' ? (
+                  <div className="flex flex-col items-center gap-2 bg-black/45 px-4 py-3 rounded-xl backdrop-blur-md">
+                    <Loader2 className="w-6 h-6 text-amber-300 animate-spin" />
+                    <p className="text-xs font-medium text-amber-100">Reconnecting video...</p>
+                  </div>
+                ) : callState === 'partner_disconnected' ? (
+                  <div className="space-y-2 max-w-xs">
+                    <p className="text-sm font-semibold text-white/95">Stranger Disconnected</p>
+                    <p className="text-xs text-white/75">Press Next or Start (Esc) to meet someone new.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 max-w-xs">
+                    <p className="font-display text-base font-semibold text-white/95">Stranger Camera</p>
+                    <p className="text-xs text-white/70">
+                      Click <span className="font-semibold text-white">Start (Esc)</span> to begin live random video chat.
+                    </p>
+                  </div>
                 )}
               </div>
-              <p className="text-xs text-ink-secondary">
-                {partner
-                  ? `@${partner.username} · ${partner.language.toUpperCase()}${partner.country ? ` · ${partner.country}` : ''}`
-                  : 'Camera preview and real WebRTC matching'}
-              </p>
+            )}
+
+            {/* Top-left Status & Partner Metadata Pill */}
+            <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5 z-10">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md text-white text-xs font-medium border border-white/15">
+                <span
+                  className={cn(
+                    'w-2 h-2 rounded-full',
+                    callState === 'connected'
+                      ? 'bg-emerald-400'
+                      : callState === 'reconnecting'
+                        ? 'bg-amber-400 animate-pulse'
+                        : callState === 'queued' || callState === 'connecting_peer'
+                          ? 'bg-accent-400 animate-ping'
+                          : 'bg-zinc-400'
+                  )}
+                />
+                {callState === 'connected'
+                  ? partner?.displayName || partner?.username || 'Stranger'
+                  : callState === 'queued'
+                    ? 'Searching'
+                    : callState === 'connecting_peer'
+                      ? 'Connecting'
+                      : callState === 'reconnecting'
+                        ? 'Reconnecting'
+                        : 'Ready'}
+              </span>
+
+              {partner?.premiumBadge && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-600/90 text-white text-[11px] font-semibold">
+                  <Sparkles className="w-3 h-3" /> Plus
+                </span>
+              )}
+
+              {partner?.country && (
+                <span className="px-2 py-0.5 rounded-full bg-black/45 backdrop-blur-md text-white/90 text-[11px]">
+                  {partner.country}
+                </span>
+              )}
             </div>
-          </div>
 
-          <div className="flex items-center gap-2">
-            <GlassBadge
-              tone={
-                lifecycle === 'connected'
-                  ? 'success'
-                  : lifecycle === 'searching' || lifecycle === 'connecting' || lifecycle === 'reconnecting'
-                  ? 'accent'
-                  : lifecycle === 'disconnected'
-                  ? 'warning'
-                  : 'neutral'
-              }
-              dot
-              pulseDot={lifecycle === 'connected' || lifecycle === 'searching' || lifecycle === 'connecting'}
-            >
-              {lifecycle === 'idle' && 'Camera Ready'}
-              {lifecycle === 'searching' && 'Searching'}
-              {lifecycle === 'connecting' && 'Connecting'}
-              {lifecycle === 'connected' && 'Connected'}
-              {lifecycle === 'reconnecting' && 'Reconnecting'}
-              {lifecycle === 'disconnected' && 'Disconnected'}
-            </GlassBadge>
+            {/* Bottom-left subtle RandomVibz Watermark */}
+            <div className="absolute bottom-3 left-3 z-10 pointer-events-none select-none flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/35 backdrop-blur-sm border border-white/10">
+              <div className="w-5 h-5 rounded-md bg-gradient-to-br from-accent-500 to-accent-700 flex items-center justify-center text-white text-[10px] font-bold">
+                RV
+              </div>
+              <span className="font-display font-bold text-xs tracking-tight text-white/95">
+                randomvibz<span className="text-white/60 font-normal">.com</span>
+              </span>
+            </div>
 
+            {/* Bottom-right Quick Report / Block Buttons */}
             {partner && (
-              <GlassButton
-                variant="secondary"
-                size="sm"
-                onClick={() => setSafetyModalOpen(true)}
-                leftIcon={<Flag className="w-3.5 h-3.5 text-red-600" />}
-              >
-                Report
-              </GlassButton>
+              <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleBlockPartner}
+                  title="Block User"
+                  className="p-2 rounded-xl bg-black/45 hover:bg-rose-600/90 text-white/90 hover:text-white backdrop-blur-md border border-white/15 transition-colors"
+                >
+                  <Ban className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReportModalOpen(true)}
+                  title="Report Stranger"
+                  className="p-2 rounded-xl bg-black/45 hover:bg-amber-600/90 text-white/90 hover:text-white backdrop-blur-md border border-white/15 transition-colors"
+                >
+                  <Flag className="w-4 h-4" />
+                </button>
+              </div>
             )}
           </div>
-        </div>
-      </GlassCard>
 
-      {error && (
-        <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-xs sm:text-sm text-red-800 flex flex-wrap items-center justify-between gap-3">
-          <span className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            {error}
-          </span>
-          {permissionState === 'denied' && (
-            <GlassButton
-              variant="secondary"
-              size="sm"
-              leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
-              onClick={() => requestMedia(selectedCam || undefined, selectedMic || undefined)}
+          {/* Local Camera Preview Feed */}
+          <div className="relative rounded-2xl overflow-hidden bg-[#1D1D20] border border-white/50 shadow-glass-md flex items-center justify-center">
+            <video
+              ref={localVideoRef}
+              autoPlay
+              muted
+              playsInline
+              className={cn(
+                'w-full h-full object-cover -scale-x-100 transition-opacity duration-200',
+                mediaReady && isCamOn ? 'opacity-100' : 'opacity-0'
+              )}
+            />
+
+            {/* Camera Off or Permission Prompt Fallback */}
+            {(!mediaReady || !isCamOn) && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-white bg-gradient-to-br from-[#232327] to-[#17171A]">
+                {mediaError ? (
+                  <div className="max-w-xs space-y-3">
+                    <ShieldAlert className="w-8 h-8 text-amber-400 mx-auto" />
+                    <p className="text-xs text-white/85 leading-relaxed">{mediaError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void requestMedia(selectedVideoId || undefined, selectedAudioId || undefined)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white text-ink text-xs font-semibold shadow-sm hover:bg-cream-100"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Enable Camera &amp; Mic
+                    </button>
+                  </div>
+                ) : !isCamOn ? (
+                  <div className="space-y-1.5">
+                    <VideoOff className="w-7 h-7 text-white/60 mx-auto" />
+                    <p className="text-xs text-white/70 font-medium">Your camera is paused</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <Loader2 className="w-6 h-6 text-accent-300 animate-spin mx-auto" />
+                    <p className="text-xs text-white/70">Initializing camera preview...</p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Centered-bottom Device Controls & Selectors matching Umingle/Omegle Local Frame */}
+            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1 w-[94%] max-w-[270px]">
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={flipCamera}
+                  className="px-3 py-1.5 rounded-lg bg-white/95 hover:bg-white text-ink text-xs font-semibold shadow-sm transition-colors"
+                >
+                  Flip Camera
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleMic}
+                  aria-label={isMicOn ? 'Mute microphone' : 'Unmute microphone'}
+                  className={cn(
+                    'p-1.5 rounded-lg shadow-sm border transition-colors',
+                    isMicOn
+                      ? 'bg-white/95 hover:bg-white text-ink border-white/60'
+                      : 'bg-rose-600 text-white border-rose-500'
+                  )}
+                >
+                  {isMicOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleCam}
+                  aria-label={isCamOn ? 'Turn off camera' : 'Turn on camera'}
+                  className={cn(
+                    'p-1.5 rounded-lg shadow-sm border transition-colors',
+                    isCamOn
+                      ? 'bg-white/95 hover:bg-white text-ink border-white/60'
+                      : 'bg-rose-600 text-white border-rose-500'
+                  )}
+                >
+                  {isCamOn ? <VideoIcon className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
+                </button>
+              </div>
+
+              {videoDevices.length > 0 && (
+                <select
+                  aria-label="Camera device"
+                  value={selectedVideoId}
+                  onChange={(e) => {
+                    setSelectedVideoId(e.target.value);
+                    void requestMedia(e.target.value, selectedAudioId || undefined);
+                  }}
+                  className="w-full max-w-[210px] px-2.5 py-1 rounded-md bg-white/95 text-ink text-[11px] font-medium border border-black/10 truncate shadow-sm focus:outline-none"
+                >
+                  {videoDevices.map((d, idx) => (
+                    <option key={d.deviceId || idx} value={d.deviceId}>
+                      {d.label || `Camera ${idx + 1}`}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {audioDevices.length > 0 && (
+                <select
+                  aria-label="Microphone device"
+                  value={selectedAudioId}
+                  onChange={(e) => {
+                    setSelectedAudioId(e.target.value);
+                    void requestMedia(selectedVideoId || undefined, e.target.value);
+                  }}
+                  className="w-full max-w-[235px] px-2.5 py-1 rounded-md bg-white/95 text-ink text-[11px] font-medium border border-black/10 truncate shadow-sm focus:outline-none"
+                >
+                  {audioDevices.map((d, idx) => (
+                    <option key={d.deviceId || idx} value={d.deviceId}>
+                      {d.label || `Microphone ${idx + 1}`}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* RIGHT COLUMN: White Glass Live Chat, Rules & Start/Next/Stop Controls */}
+        <div className="relative flex flex-col rounded-2xl bg-white/85 backdrop-blur-xl border border-white shadow-glass-md overflow-hidden min-h-[420px] lg:min-h-0 lg:h-full">
+          {/* Status + 18+ Safety Guidelines Header */}
+          <div className="p-4 sm:p-5 border-b border-surface-border bg-white/70 space-y-2.5 shrink-0">
+            <p
+              className={cn(
+                'text-sm sm:text-base font-display font-bold tracking-tight',
+                wsError ? 'text-rose-600' : 'text-ink'
+              )}
             >
-              Retry Permissions
-            </GlassButton>
-          )}
-        </div>
-      )}
+              {statusHeadline}
+            </p>
 
-      {/* Video Stage — Strictly zero heavy 3D rendering during live video */}
-      <div className="relative w-full aspect-[4/3] sm:aspect-video rounded-3xl overflow-hidden bg-[#18181B] border border-white/80 shadow-glass-lg">
-        {/* Remote Stranger Video (Audio Unmuted) */}
-        <video
-          ref={remoteVideoRef}
-          autoPlay
-          playsInline
-          className="w-full h-full object-cover"
-        />
+            {/* 18+ Community Rules Block (shown cleanly before/during session) */}
+            <div className="space-y-1 text-xs sm:text-[13px] text-ink">
+              <div className="flex items-center gap-2 font-bold text-accent-700">
+                <span className="px-1.5 py-0.5 rounded bg-accent-600 text-white text-[11px] font-extrabold leading-none">
+                  18+
+                </span>
+                <span>You must be 18 or older</span>
+              </div>
+              <p className="text-ink-secondary">No nudity, hate speech, or harassment</p>
+              <p className="text-ink-secondary">Your camera must show you, live</p>
+              <p className="text-ink-secondary">Live conversations are never recorded by RandomVibz</p>
+              <p className="text-[11px] font-semibold text-ink pt-0.5">Violators will be banned</p>
+            </div>
 
-        {/* Overlay states when remote video isn't active yet */}
-        {lifecycle !== 'connected' && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-cement/92 backdrop-blur-md">
-            {lifecycle === 'searching' || lifecycle === 'connecting' || lifecycle === 'reconnecting' ? (
-              <div className="space-y-4">
-                <div className="mx-auto w-16 h-16 rounded-3xl bg-white border border-border shadow-glass flex items-center justify-center">
-                  <Loader2 className="w-7 h-7 text-accent-600 animate-spin" />
-                </div>
-                <p className="font-display text-xl font-bold text-ink">
-                  {lifecycle === 'searching' && 'Searching for a video partner…'}
-                  {lifecycle === 'connecting' && 'Establishing encrypted WebRTC call…'}
-                  {lifecycle === 'reconnecting' && 'Connection interrupted — attempting ICE recovery…'}
-                </p>
-                <p className="text-xs text-ink-secondary">
-                  Queue: Video Chat ({language ? language.toUpperCase() : 'Global'})
+            {/* Direct-Entry Inline 18+ Gate when opened without passing through / */}
+            {(!isAuthenticated || !user?.isAdult) && (
+              <div className="pt-2 border-t border-surface-border/70 flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={guestAdultChecked}
+                    onChange={(e) => setGuestAdultChecked(e.target.checked)}
+                    className="rounded border-surface-border text-accent-600 focus:ring-accent-500"
+                  />
+                  <span>
+                    I confirm I am 18+ and accept the{' '}
+                    <Link to="/terms" className="underline text-accent-700">
+                      Terms
+                    </Link>
+                  </span>
+                </label>
+                {wsError && (
+                  <span className="text-[11px] text-rose-600 font-medium">{wsError}</span>
+                )}
+              </div>
+            )}
+
+            {wsError && isAuthenticated && user?.isAdult && (
+              <div className="flex items-center justify-between gap-2 text-xs text-rose-600 bg-rose-50 px-3 py-2 rounded-xl border border-rose-200">
+                <span>{wsError}</span>
+                <button
+                  type="button"
+                  onClick={() => void connectAndQueue()}
+                  className="font-semibold underline shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Middle Live Side-by-Side Text Chat Feed */}
+          <div ref={feedContainerRef} className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-cream-50/40">
+            {messages.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-center px-4">
+                <p className="text-xs text-ink-muted max-w-xs">
+                  {callState === 'connected'
+                    ? 'You are connected! Type a message below or chat live on camera.'
+                    : 'Messages shared during your video call will appear right here.'}
                 </p>
               </div>
             ) : (
-              <div className="max-w-md w-full space-y-4">
-                <h2 className="font-display text-2xl font-bold text-ink">
-                  {lifecycle === 'disconnected' ? 'Call ended' : 'Preview & Start Video Calling'}
-                </h2>
-                <p className="text-xs sm:text-sm text-ink-secondary">
-                  Verify your camera preview in the corner window, then click Start Matching. No screen sharing or file sharing is supported.
-                </p>
-
-                <div className="grid sm:grid-cols-2 gap-2.5 text-left">
-                  <select
-                    aria-label="Camera device"
-                    value={selectedCam}
-                    onChange={(e) => {
-                      setSelectedCam(e.target.value);
-                      void requestMedia(e.target.value, selectedMic || undefined);
-                    }}
-                    className="input py-2 text-xs"
+              messages.map((msg) => {
+                if (msg.isSystem || msg.senderId === 'system') {
+                  return (
+                    <div key={msg.id} className="text-center py-1">
+                      <span className="inline-block px-3 py-1 rounded-full bg-white/80 border border-surface-border text-[11px] font-medium text-ink-secondary">
+                        {msg.content}
+                      </span>
+                    </div>
+                  );
+                }
+                const isMine = msg.senderId === user?.id;
+                return (
+                  <div
+                    key={msg.id}
+                    className={cn(
+                      'text-sm leading-snug break-words',
+                      isMine ? 'text-ink' : 'text-ink'
+                    )}
                   >
-                    <option value="">Default Camera</option>
-                    {cameras.map((cam, idx) => (
-                      <option key={cam.deviceId || idx} value={cam.deviceId}>
-                        {cam.label || `Camera ${idx + 1}`}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Microphone device"
-                    value={selectedMic}
-                    onChange={(e) => {
-                      setSelectedMic(e.target.value);
-                      void requestMedia(selectedCam || undefined, e.target.value);
-                    }}
-                    className="input py-2 text-xs"
-                  >
-                    <option value="">Default Microphone</option>
-                    {mics.map((mic, idx) => (
-                      <option key={mic.deviceId || idx} value={mic.deviceId}>
-                        {mic.label || `Microphone ${idx + 1}`}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <select
-                    aria-label="Preferred language"
-                    value={language}
-                    onChange={(e) => setLanguage(e.target.value)}
-                    className="input py-2 text-xs"
-                  >
-                    <option value="">Any Language</option>
-                    <option value="en">English</option>
-                    <option value="te">Telugu</option>
-                    <option value="hi">Hindi</option>
-                    <option value="ta">Tamil</option>
-                    <option value="es">Spanish</option>
-                  </select>
-                  <select
-                    aria-label="Country preference"
-                    value={country}
-                    onChange={(e) => setCountry(e.target.value)}
-                    className="input py-2 text-xs"
-                  >
-                    <option value="">Global (Any Country)</option>
-                    <option value="IN">India</option>
-                    <option value="US">United States</option>
-                    <option value="GB">UK</option>
-                  </select>
-                </div>
-
-                <div className="flex flex-wrap justify-center gap-3 pt-1">
-                  <GlassButton
-                    variant="primary"
-                    size="md"
-                    disabled={permissionState !== 'granted'}
-                    onClick={startSearching}
-                  >
-                    Find Video Partner
-                  </GlassButton>
-                  <Link to="/match" className="btn-secondary px-4 py-2.5 text-sm">
-                    Mode Select
-                  </Link>
-                </div>
-              </div>
+                    <span
+                      className={cn(
+                        'font-bold mr-1.5',
+                        isMine ? 'text-accent-700' : 'text-rose-600'
+                      )}
+                    >
+                      {isMine ? 'You:' : 'Stranger:'}
+                    </span>
+                    <span className="text-ink">{msg.content}</span>
+                    <span className="ml-2 text-[10px] text-ink-muted">
+                      {new Date(msg.createdAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </div>
+                );
+              })
             )}
           </div>
-        )}
 
-        {/* Local Picture-in-Picture Camera Preview (Muted & Mirrored) */}
-        <div className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 w-28 sm:w-44 aspect-[4/3] rounded-2xl overflow-hidden bg-ink border-2 border-white/85 shadow-glass z-20">
-          <video
-            ref={localVideoRef}
-            autoPlay
-            muted
-            playsInline
-            className="w-full h-full object-cover -scale-x-100"
-          />
-          {!camEnabled && (
-            <div className="absolute inset-0 bg-ink/85 flex items-center justify-center text-white text-[11px] font-medium">
-              Camera Off
+          {/* Expandable Smart Match (Language + Interest Tags) Popover */}
+          {filterOpen && (
+            <div className="mx-3 mb-2 p-3.5 rounded-2xl bg-white/95 backdrop-blur-xl border border-surface-border shadow-glass-md space-y-3 z-20">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-display font-bold text-ink flex items-center gap-1.5">
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-accent-600" />
+                  Matching Preferences
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFilterOpen(false)}
+                  className="text-ink-muted hover:text-ink p-0.5"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-ink-secondary">Language</span>
+                  <select
+                    value={language}
+                    onChange={(e) => setLanguage(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-xl bg-cream-50 border border-surface-border text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent-500"
+                  >
+                    {LANGUAGE_OPTIONS.map((opt) => (
+                      <option key={opt.code || 'any'} value={opt.code}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-ink-secondary">Add Interest Tag</span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={tagDraft}
+                      onChange={(e) => setTagDraft(e.target.value)}
+                      onKeyDown={handleTagKeyDown}
+                      placeholder="e.g. telugu, music"
+                      className="w-full px-2.5 py-1.5 rounded-xl bg-cream-50 border border-surface-border text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        addInterest(tagDraft);
+                        setTagDraft('');
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-accent-600 text-white text-xs font-semibold shrink-0"
+                    >
+                      Add
+                    </button>
+                  </div>
+                </label>
+              </div>
+
+              {interests.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {interests.map((tag) => (
+                    <span
+                      key={tag}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent-100 text-accent-700 text-[11px] font-semibold"
+                    >
+                      {tag}
+                      <button
+                        type="button"
+                        onClick={() => setInterests((prev) => prev.filter((t) => t !== tag))}
+                        aria-label={`Remove ${tag}`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {user?.isPremium && (
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={girlsOnly}
+                    onChange={(e) => setGirlsOnly(e.target.checked)}
+                    className="rounded border-surface-border text-accent-600 focus:ring-accent-500"
+                  />
+                  <span>Girls-only matching preference (Plus)</span>
+                </label>
+              )}
             </div>
           )}
+
+          {/* Bottom Filter Pills + [ Start/Next/Stop (Esc) ] + Inline Chat Input */}
+          <div className="p-3 bg-white/90 border-t border-surface-border space-y-2.5 shrink-0">
+            {/* Smart Match + Get Plus Pill Row */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setFilterOpen((o) => !o)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-cream-100 hover:bg-cream-200 border border-surface-border text-xs font-semibold text-ink transition-colors"
+              >
+                <Globe className="w-3.5 h-3.5 text-accent-600" />
+                <span>{currentLangLabel}</span>
+                {interests.length > 0 && (
+                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-accent-100 text-accent-700 text-[10px]">
+                    <Tag className="w-2.5 h-2.5" /> {interests.length}
+                  </span>
+                )}
+              </button>
+
+              {!user?.isPremium ? (
+                <Link
+                  to="/membership"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-accent-600 to-accent-500 text-white text-xs font-bold shadow-sm hover:opacity-95 transition-opacity"
+                >
+                  <Zap className="w-3.5 h-3.5 fill-current" />
+                  <span>Get Plus</span>
+                </Link>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-accent-50 border border-accent-200 text-accent-700 text-xs font-semibold">
+                  <Sparkles className="w-3.5 h-3.5" /> Plus Active
+                </span>
+              )}
+
+              {isInActiveOrSearching && (
+                <button
+                  type="button"
+                  onClick={handleEndCall}
+                  className="ml-auto inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition-colors"
+                >
+                  <PhoneOff className="w-3.5 h-3.5" />
+                  <span>End Call</span>
+                </button>
+              )}
+            </div>
+
+            {/* Primary Start/Next/Stop (Esc) Button + Live Text Chat Input Bar */}
+            <form onSubmit={handleSendText} className="flex items-stretch gap-2">
+              <button
+                type="button"
+                disabled={isStartingGuest}
+                onClick={handlePrimaryEscAction}
+                className={cn(
+                  'min-w-[84px] sm:min-w-[96px] px-3.5 py-2.5 rounded-xl flex flex-col items-center justify-center leading-tight font-display font-bold shadow-sm transition-all shrink-0 disabled:opacity-60',
+                  callState === 'connected' || callState === 'reconnecting'
+                    ? 'bg-gradient-to-br from-accent-600 to-accent-500 text-white hover:opacity-95'
+                    : callState === 'queued' || callState === 'connecting_peer' || callState === 'connecting_ws'
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                      : 'bg-gradient-to-br from-accent-600 to-accent-500 text-white hover:opacity-95'
+                )}
+              >
+                {isStartingGuest ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <>
+                    <span className="inline-flex items-center gap-1 text-sm">
+                      {callState === 'connected' || callState === 'reconnecting' ? (
+                        <>
+                          <SkipForward className="w-3.5 h-3.5" /> Next
+                        </>
+                      ) : callState === 'queued' ||
+                        callState === 'connecting_peer' ||
+                        callState === 'connecting_ws' ? (
+                        <>
+                          <Square className="w-3 h-3 fill-current" /> Stop
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-3.5 h-3.5 fill-current" /> Start
+                        </>
+                      )}
+                    </span>
+                    <span className="text-[10px] font-normal opacity-80">Esc</span>
+                  </>
+                )}
+              </button>
+
+              <div className="flex-1 flex items-center gap-1.5 px-3 rounded-xl bg-cream-50/90 border border-surface-border focus-within:border-accent-500 focus-within:bg-white transition-colors">
+                <input
+                  type="text"
+                  value={messageInput}
+                  onChange={(e) => setMessageInput(e.target.value)}
+                  disabled={callState !== 'connected'}
+                  placeholder={
+                    callState === 'connected'
+                      ? 'Type a message...'
+                      : 'Start a video chat to send live messages...'
+                  }
+                  maxLength={2000}
+                  className="w-full py-2.5 bg-transparent text-sm text-ink placeholder:text-ink-muted focus:outline-none disabled:cursor-not-allowed"
+                />
+                <button
+                  type="submit"
+                  disabled={callState !== 'connected' || !messageInput.trim()}
+                  aria-label="Send message"
+                  className="p-2 rounded-lg text-accent-600 hover:bg-accent-50 disabled:opacity-40 disabled:hover:bg-transparent transition-colors shrink-0"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       </div>
 
-      {/* Responsive Touch-Friendly Call Controls */}
-      <GlassCard variant="elevated" padding="sm">
-        <div className="flex flex-wrap items-center justify-center gap-3">
-          <GlassButton
-            variant={micEnabled ? 'secondary' : 'danger'}
-            onClick={toggleMic}
-            aria-label={micEnabled ? 'Mute microphone' : 'Unmute microphone'}
-            leftIcon={micEnabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
-          >
-            {micEnabled ? 'Mute' : 'Unmute'}
-          </GlassButton>
-
-          <GlassButton
-            variant={camEnabled ? 'secondary' : 'danger'}
-            onClick={toggleCam}
-            aria-label={camEnabled ? 'Turn camera off' : 'Turn camera on'}
-            leftIcon={camEnabled ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
-          >
-            {camEnabled ? 'Camera On' : 'Camera Off'}
-          </GlassButton>
-
-          {(lifecycle === 'connected' || lifecycle === 'connecting' || lifecycle === 'disconnected') && (
-            <GlassButton
-              variant="primary"
-              onClick={handleNext}
-              leftIcon={<FastForward className="w-4 h-4" />}
-            >
-              Next
-            </GlassButton>
-          )}
-
-          {lifecycle !== 'idle' && (
-            <GlassButton
-              variant="danger"
-              onClick={handleEndCall}
-              leftIcon={<PhoneOff className="w-4 h-4" />}
-            >
-              End Call
-            </GlassButton>
-          )}
-        </div>
-      </GlassCard>
-
       {partner && (
         <SafetyActionModal
-          isOpen={safetyModalOpen}
+          isOpen={reportModalOpen}
           targetId={partner.id}
           targetName={partner.displayName || partner.username}
-          onClose={() => setSafetyModalOpen(false)}
-          onBlocked={handleBlockPartner}
+          onClose={() => setReportModalOpen(false)}
+          onBlocked={() => {
+            cleanupPeerConnection();
+            sessionIdRef.current = null;
+            setSessionId(null);
+            setPartner(null);
+            updateCallState('idle');
+            setReportModalOpen(false);
+          }}
         />
       )}
     </PageTransition>
   );
 }
+
+export default VideoChatPage;
