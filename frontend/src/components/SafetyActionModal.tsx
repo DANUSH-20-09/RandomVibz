@@ -110,7 +110,7 @@ export function SafetyActionModal({
         ) : (
           <div className="space-y-4">
             {error && (
-              <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-700">
+              <div className="p-3 rounded-2xl bg-red-50 dark:bg-rose-950/75 border border-red-200 dark:border-rose-500/35 text-xs text-red-700 dark:text-rose-200">
                 {error}
               </div>
             )}
@@ -144,7 +144,7 @@ export function SafetyActionModal({
               />
             </div>
 
-            <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-cream/95 border border-white/85 shadow-glass-sm cursor-pointer text-xs text-ink">
+            <label className="flex items-center gap-2.5 p-3 rounded-2xl bg-cream/95 dark:bg-slate-800/80 border border-white/85 dark:border-white/15 shadow-glass-sm cursor-pointer text-xs text-ink">
               <input
                 type="checkbox"
                 checked={alsoBlock}

@@ -13,11 +13,53 @@ import {
   LogOut,
   ChevronDown,
   LayoutDashboard,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { UserRole } from '@randomvibz/shared';
 import { useAuth } from '../hooks/useAuth';
+import { useTheme } from '../hooks/useTheme';
 import { BrandLogo } from './BrandLogo';
 import { cn } from './ui/tokens';
+
+function ThemeTogglePill({ compact = false }: { compact?: boolean }) {
+  const { theme, toggleTheme } = useTheme();
+  const isDark = theme === 'dark';
+
+  return (
+    <button
+      type="button"
+      onClick={toggleTheme}
+      aria-label="Switch between light and dark theme"
+      aria-pressed={isDark}
+      className={cn(
+        'relative inline-flex items-center rounded-full border p-1 transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500',
+        compact ? 'h-8 w-14' : 'h-9 w-[62px]',
+        isDark
+          ? 'bg-slate-800/85 border-white/15 shadow-glass-sm'
+          : 'bg-cream/90 border-white/90 shadow-glass-sm hover:bg-white'
+      )}
+    >
+      <span className="sr-only">{isDark ? 'Switch to light mode' : 'Switch to dark mode'}</span>
+      <span className="w-full flex items-center justify-between px-1 text-[11px] pointer-events-none">
+        <Sun className={cn('w-3.5 h-3.5 transition-colors', !isDark ? 'text-amber-500' : 'text-slate-400')} />
+        <Moon className={cn('w-3.5 h-3.5 transition-colors', isDark ? 'text-accent-300' : 'text-slate-400')} />
+      </span>
+      <span
+        aria-hidden="true"
+        className={cn(
+          'absolute top-1 left-1 rounded-full shadow-sm flex items-center justify-center transition-transform duration-300',
+          compact ? 'w-6 h-6' : 'w-7 h-7',
+          isDark
+            ? `${compact ? 'translate-x-6' : 'translate-x-7'} bg-accent-500 text-white`
+            : 'translate-x-0 bg-white text-amber-500'
+        )}
+      >
+        {isDark ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+      </span>
+    </button>
+  );
+}
 
 export function Navbar() {
   const location = useLocation();
@@ -83,8 +125,8 @@ export function Navbar() {
                   className={cn(
                     'px-3.5 py-2 rounded-2xl text-sm font-medium transition-all duration-200',
                     active
-                      ? 'bg-accent-50 text-accent-700 border border-accent-200/70'
-                      : 'text-ink-secondary hover:text-ink hover:bg-white/70'
+                      ? 'bg-accent-50 dark:bg-accent-500/20 text-accent-700 dark:text-accent-200 border border-accent-200/70 dark:border-accent-400/30'
+                      : 'text-ink-secondary hover:text-ink hover:bg-white/70 dark:hover:bg-slate-800/60'
                   )}
                 >
                   {link.label}
@@ -93,15 +135,17 @@ export function Navbar() {
             })}
           </div>
 
-          {/* Desktop Right Status & Optional Account Menu */}
+          {/* Desktop Right Status, Theme Toggle & Optional Account Menu */}
           <div className="hidden md:flex items-center gap-2.5">
             <span
               title="Real active WebSocket connections"
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-cream/90 backdrop-blur-md border border-white/85 text-xs font-semibold text-emerald-700 shadow-glass-sm"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-cream/90 dark:bg-slate-800/80 backdrop-blur-md border border-white/85 dark:border-white/15 text-xs font-semibold text-emerald-700 dark:text-emerald-400 shadow-glass-sm"
             >
               <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
               <span>{onlineData?.onlineUsers ?? 0} online</span>
             </span>
+
+            <ThemeTogglePill />
 
             {isAuthenticated && !isGuestUser ? (
               <div className="relative">
@@ -110,7 +154,7 @@ export function Navbar() {
                   onClick={() => setUserMenuOpen((prev) => !prev)}
                   aria-expanded={userMenuOpen}
                   aria-haspopup="menu"
-                  className="flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-2xl bg-cream/90 hover:bg-white border border-white/85 shadow-glass-sm transition-all"
+                  className="flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-2xl bg-cream/90 dark:bg-slate-800/80 hover:bg-white dark:hover:bg-slate-800 border border-white/85 dark:border-white/15 shadow-glass-sm transition-all"
                 >
                   {user?.avatarUrl ? (
                     <img
@@ -119,7 +163,7 @@ export function Navbar() {
                       className="w-7 h-7 rounded-xl object-cover"
                     />
                   ) : (
-                    <span className="w-7 h-7 rounded-xl bg-accent-100 text-accent-700 flex items-center justify-center text-xs font-semibold">
+                    <span className="w-7 h-7 rounded-xl bg-accent-100 dark:bg-accent-500/25 text-accent-700 dark:text-accent-200 flex items-center justify-center text-xs font-semibold">
                       {(user?.displayName || user?.username || 'U')[0].toUpperCase()}
                     </span>
                   )}
@@ -132,22 +176,22 @@ export function Navbar() {
                 {userMenuOpen && (
                   <div
                     role="menu"
-                    className="absolute right-0 mt-2 w-56 glass-strong rounded-2xl p-2 shadow-glass-lg border border-white/85 z-50"
+                    className="absolute right-0 mt-2 w-56 glass-strong rounded-2xl p-2 shadow-glass-lg border border-white/85 dark:border-white/15 z-50"
                   >
                     <Link
                       to="/dashboard"
                       role="menuitem"
                       onClick={() => setUserMenuOpen(false)}
-                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-ink hover:bg-cream transition-colors"
+                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-ink hover:bg-cream dark:hover:bg-slate-800 transition-colors"
                     >
-                      <LayoutDashboard className="w-4 h-4 text-accent-600" />
+                      <LayoutDashboard className="w-4 h-4 text-accent-600 dark:text-accent-400" />
                       <span>Dashboard</span>
                     </Link>
                     <Link
                       to="/profile"
                       role="menuitem"
                       onClick={() => setUserMenuOpen(false)}
-                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-ink hover:bg-cream transition-colors"
+                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-ink hover:bg-cream dark:hover:bg-slate-800 transition-colors"
                     >
                       <User className="w-4 h-4 text-ink-secondary" />
                       <span>Profile</span>
@@ -156,7 +200,7 @@ export function Navbar() {
                       to="/subscription"
                       role="menuitem"
                       onClick={() => setUserMenuOpen(false)}
-                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-ink hover:bg-cream transition-colors"
+                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-ink hover:bg-cream dark:hover:bg-slate-800 transition-colors"
                     >
                       <CreditCard className="w-4 h-4 text-ink-secondary" />
                       <span>Subscription</span>
@@ -165,7 +209,7 @@ export function Navbar() {
                       to="/settings"
                       role="menuitem"
                       onClick={() => setUserMenuOpen(false)}
-                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-ink hover:bg-cream transition-colors"
+                      className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-ink hover:bg-cream dark:hover:bg-slate-800 transition-colors"
                     >
                       <Settings className="w-4 h-4 text-ink-secondary" />
                       <span>Settings</span>
@@ -175,7 +219,7 @@ export function Navbar() {
                         to="/admin"
                         role="menuitem"
                         onClick={() => setUserMenuOpen(false)}
-                        className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-accent-700 font-medium hover:bg-accent-50 transition-colors"
+                        className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-accent-700 dark:text-accent-300 font-medium hover:bg-accent-50 dark:hover:bg-accent-500/20 transition-colors"
                       >
                         <Shield className="w-4 h-4" />
                         <span>Admin Console</span>
@@ -186,7 +230,7 @@ export function Navbar() {
                       type="button"
                       role="menuitem"
                       onClick={handleLogout}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-red-700 hover:bg-red-50 transition-colors text-left"
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-red-700 dark:text-rose-400 hover:bg-red-50 dark:hover:bg-rose-950/60 transition-colors text-left"
                     >
                       <LogOut className="w-4 h-4" />
                       <span>Sign Out</span>
@@ -204,16 +248,18 @@ export function Navbar() {
             )}
           </div>
 
-          {/* Mobile Right Status & Menu Button */}
+          {/* Mobile Right Status, Theme Switch & Menu Button */}
           <div className="md:hidden flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cream/90 border border-white/85 shadow-glass-sm text-[11px] font-semibold text-emerald-700">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cream/90 dark:bg-slate-800/80 border border-white/85 dark:border-white/15 shadow-glass-sm text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
               <span>{onlineData?.onlineUsers ?? 0}</span>
             </span>
 
+            <ThemeTogglePill compact />
+
             <button
               type="button"
-              className="p-2.5 rounded-2xl bg-cream/85 border border-white/85 shadow-glass-sm text-ink hover:bg-white transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
+              className="p-2.5 rounded-2xl bg-cream/85 dark:bg-slate-800/80 border border-white/85 dark:border-white/15 shadow-glass-sm text-ink hover:bg-white dark:hover:bg-slate-800 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
               onClick={() => setMobileOpen((prev) => !prev)}
               aria-expanded={mobileOpen}
               aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
@@ -240,26 +286,26 @@ export function Navbar() {
                 onClick={() => setMobileOpen(false)}
                 className="btn-secondary py-3 text-sm"
               >
-                <MessageSquare className="w-4 h-4 text-accent-600" />
+                <MessageSquare className="w-4 h-4 text-accent-600 dark:text-accent-400" />
                 Text Chat
               </Link>
             </div>
-            <Link to="/membership" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80">Membership</Link>
-            <Link to="/safety" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80">Safety</Link>
+            <Link to="/membership" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80 dark:hover:bg-slate-800/80">Membership</Link>
+            <Link to="/safety" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80 dark:hover:bg-slate-800/80">Safety</Link>
             {isAuthenticated && !isGuestUser ? (
               <>
-                <Link to="/dashboard" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80">Dashboard</Link>
-                <Link to="/settings" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80">Settings</Link>
+                <Link to="/dashboard" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80 dark:hover:bg-slate-800/80">Dashboard</Link>
+                <Link to="/settings" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80 dark:hover:bg-slate-800/80">Settings</Link>
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="w-full text-left px-4 py-2.5 rounded-2xl text-sm font-medium text-red-700 hover:bg-red-50"
+                  className="w-full text-left px-4 py-2.5 rounded-2xl text-sm font-medium text-red-700 dark:text-rose-400 hover:bg-red-50 dark:hover:bg-rose-950/60"
                 >
                   Sign Out
                 </button>
               </>
             ) : (
-              <Link to="/login" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm font-medium text-accent-700 hover:bg-accent-50">
+              <Link to="/login" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm font-medium text-accent-700 dark:text-accent-300 hover:bg-accent-50 dark:hover:bg-accent-500/20">
                 Optional Google Sign In
               </Link>
             )}

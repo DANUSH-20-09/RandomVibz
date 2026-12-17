@@ -130,8 +130,8 @@ export function SettingsPage() {
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-2xl text-xs sm:text-sm font-medium transition-all ${
                   active
-                    ? 'bg-white text-ink shadow-glass-sm border border-border'
-                    : 'text-ink-secondary hover:text-ink hover:bg-white/60'
+                    ? 'bg-white dark:bg-slate-800/90 text-ink shadow-glass-sm border border-border'
+                    : 'text-ink-secondary hover:text-ink hover:bg-white/60 dark:hover:bg-slate-800/60'
                 }`}
               >
                 <Icon className="w-4 h-4" />
@@ -203,7 +203,7 @@ export function SettingsPage() {
           ].map((item) => (
             <label
               key={item.key}
-              className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-surface-secondary border border-border cursor-pointer"
+              className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-surface-secondary dark:bg-slate-800/80 border border-border cursor-pointer"
             >
               <div>
                 <p className="text-sm font-semibold text-ink">{item.label}</p>
@@ -230,7 +230,7 @@ export function SettingsPage() {
           {blockedLoading ? (
             <p className="text-sm text-ink-secondary py-6">Loading blocked users…</p>
           ) : blockedUsers.length === 0 ? (
-            <div className="rounded-2xl bg-cream border border-border p-6 text-center text-sm text-ink-secondary">
+            <div className="rounded-2xl bg-cream dark:bg-slate-800/80 border border-border p-6 text-center text-sm text-ink-secondary">
               You have not blocked any users.
             </div>
           ) : (
@@ -238,7 +238,7 @@ export function SettingsPage() {
               {blockedUsers.map((b) => (
                 <div
                   key={b.id}
-                  className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-white border border-border"
+                  className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-white dark:bg-slate-800/80 border border-border"
                 >
                   <div>
                     <p className="text-sm font-semibold text-ink">{b.displayName || b.username}</p>

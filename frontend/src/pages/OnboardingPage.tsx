@@ -156,7 +156,7 @@ export function OnboardingPage() {
               </div>
             </div>
 
-            <label className="flex items-start gap-3 p-4 rounded-2xl bg-cream border border-border cursor-pointer">
+            <label className="flex items-start gap-3 p-4 rounded-2xl bg-cream dark:bg-slate-800/80 border border-border cursor-pointer">
               <input
                 type="checkbox"
                 checked={acceptTerms}
@@ -166,9 +166,9 @@ export function OnboardingPage() {
               />
               <span className="text-xs text-ink leading-relaxed">
                 I confirm I am at least <strong>18 years old</strong> and agree to the{' '}
-                <Link to="/terms" className="text-accent-700 underline">Terms of Service</Link>,{' '}
-                <Link to="/privacy" className="text-accent-700 underline">Privacy Policy</Link>, and{' '}
-                <Link to="/guidelines" className="text-accent-700 underline">Community Guidelines</Link>.
+                <Link to="/terms" className="text-accent-700 dark:text-accent-300 underline">Terms of Service</Link>,{' '}
+                <Link to="/privacy" className="text-accent-700 dark:text-accent-300 underline">Privacy Policy</Link>, and{' '}
+                <Link to="/guidelines" className="text-accent-700 dark:text-accent-300 underline">Community Guidelines</Link>.
               </span>
             </label>
 

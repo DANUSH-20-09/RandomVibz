@@ -18,13 +18,13 @@ const VARIANT_STYLES: Record<GlassButtonVariant, string> = {
   primary:
     'bg-gradient-to-b from-accent-500 to-accent-600 text-white shadow-accent-soft hover:from-accent-600 hover:to-accent-700 hover:-translate-y-0.5 active:translate-y-0',
   secondary:
-    'bg-white/80 backdrop-blur-md text-ink border border-white/85 shadow-glass-sm hover:bg-white hover:border-accent-300 hover:-translate-y-0.5 active:translate-y-0',
+    'bg-white/80 dark:bg-slate-800/80 backdrop-blur-md text-ink border border-white/85 dark:border-white/15 shadow-glass-sm hover:bg-white dark:hover:bg-slate-800 hover:border-accent-300 dark:hover:border-accent-400/50 hover:-translate-y-0.5 active:translate-y-0',
   outline:
-    'bg-cream/85 backdrop-blur-md text-ink border border-white/85 shadow-glass-sm hover:bg-white hover:border-accent-400 active:scale-[0.99]',
+    'bg-cream/85 dark:bg-slate-800/75 backdrop-blur-md text-ink border border-white/85 dark:border-white/15 shadow-glass-sm hover:bg-white dark:hover:bg-slate-800 hover:border-accent-400 active:scale-[0.99]',
   ghost:
-    'bg-transparent text-ink-secondary hover:bg-white/65 hover:text-ink active:scale-[0.99]',
+    'bg-transparent text-ink-secondary hover:bg-white/65 dark:hover:bg-slate-800/65 hover:text-ink active:scale-[0.99]',
   danger:
-    'bg-red-50/95 text-red-700 border border-red-200 hover:bg-red-100 hover:border-red-300 active:scale-[0.99]',
+    'bg-red-50/95 dark:bg-rose-950/75 text-red-700 dark:text-rose-200 border border-red-200 dark:border-rose-500/35 hover:bg-red-100 dark:hover:bg-rose-900/75 active:scale-[0.99]',
 };
 
 const SIZE_STYLES: Record<GlassButtonSize, string> = {

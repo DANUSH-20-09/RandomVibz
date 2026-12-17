@@ -241,8 +241,8 @@ export function AdminPage() {
               onClick={() => setTab(t.id as typeof tab)}
               className={`px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-medium transition-all ${
                 tab === t.id
-                  ? 'bg-white text-ink shadow-glass-sm border border-border'
-                  : 'text-ink-secondary hover:text-ink hover:bg-white/60'
+                  ? 'bg-white dark:bg-slate-800/90 text-ink shadow-glass-sm border border-border'
+                  : 'text-ink-secondary hover:text-ink hover:bg-white/60 dark:hover:bg-slate-800/60'
               }`}
             >
               {t.label}
@@ -287,7 +287,7 @@ export function AdminPage() {
               {reports.map((r) => (
                 <div
                   key={r.id}
-                  className="p-4 rounded-2xl bg-white border border-border flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  className="p-4 rounded-2xl bg-white dark:bg-slate-800/80 border border-border flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -336,7 +336,7 @@ export function AdminPage() {
             {users.map((u) => (
               <div
                 key={u.id}
-                className="p-3.5 rounded-2xl bg-white border border-border flex flex-wrap items-center justify-between gap-3"
+                className="p-3.5 rounded-2xl bg-white dark:bg-slate-800/80 border border-border flex flex-wrap items-center justify-between gap-3"
               >
                 <div>
                   <p className="text-sm font-semibold text-ink">
@@ -425,7 +425,7 @@ export function AdminPage() {
             ) : (
               <div className="space-y-2">
                 {transactions.map((tx) => (
-                  <div key={tx.id} className="p-3 rounded-xl bg-white border border-border flex justify-between text-xs">
+                  <div key={tx.id} className="p-3 rounded-xl bg-white dark:bg-slate-800/80 border border-border flex justify-between text-xs">
                     <span>@{tx.user.username} · {tx.provider}</span>
                     <span className="font-semibold">
                       {(tx.amountCents / 100).toFixed(2)} {tx.currency} ({tx.status})
@@ -444,24 +444,24 @@ export function AdminPage() {
             <h2 className="font-display text-xl font-semibold text-ink">System Health & Logs</h2>
             {logsData.health && (
               <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="p-3 rounded-xl bg-cream border border-border">
+                <div className="p-3 rounded-xl bg-cream dark:bg-slate-800/80 border border-border">
                   DB: <strong>{logsData.health.database}</strong>
                 </div>
-                <div className="p-3 rounded-xl bg-cream border border-border">
+                <div className="p-3 rounded-xl bg-cream dark:bg-slate-800/80 border border-border">
                   Redis: <strong>{logsData.health.redis}</strong>
                 </div>
-                <div className="p-3 rounded-xl bg-cream border border-border">
+                <div className="p-3 rounded-xl bg-cream dark:bg-slate-800/80 border border-border">
                   Uptime: <strong>{logsData.health.uptimeSeconds}s</strong>
                 </div>
-                <div className="p-3 rounded-xl bg-cream border border-border">
+                <div className="p-3 rounded-xl bg-cream dark:bg-slate-800/80 border border-border">
                   RSS: <strong>{logsData.health.memoryRssMb} MB</strong>
                 </div>
               </div>
             )}
             <div className="space-y-2 max-h-72 overflow-y-auto">
               {logsData.logs.map((l) => (
-                <div key={l.id} className="p-2.5 rounded-xl bg-white border border-border text-xs">
-                  <span className="font-semibold text-accent-700">[{l.level}]</span> {l.source}: {l.message}
+                <div key={l.id} className="p-2.5 rounded-xl bg-white dark:bg-slate-800/80 border border-border text-xs">
+                  <span className="font-semibold text-accent-700 dark:text-accent-300">[{l.level}]</span> {l.source}: {l.message}
                 </div>
               ))}
             </div>
@@ -471,7 +471,7 @@ export function AdminPage() {
             <h2 className="font-display text-xl font-semibold text-ink">Blocked Pairs ({blocks.length})</h2>
             <div className="space-y-2 max-h-80 overflow-y-auto">
               {blocks.map((b) => (
-                <div key={b.id} className="p-2.5 rounded-xl bg-white border border-border text-xs">
+                <div key={b.id} className="p-2.5 rounded-xl bg-white dark:bg-slate-800/80 border border-border text-xs">
                   @{b.blocker.username} blocked @{b.blocked.username}
                 </div>
               ))}

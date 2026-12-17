@@ -13,7 +13,7 @@ const VARIANT_CLASSES: Record<GlassCardVariant, string> = {
   default: 'glass',
   elevated: 'glass-strong',
   cream: 'glass-cream',
-  subtle: 'bg-cream/85 backdrop-blur-md border border-white/80 shadow-glass-sm',
+  subtle: 'bg-cream/85 dark:bg-slate-800/75 backdrop-blur-md border border-white/80 dark:border-white/15 shadow-glass-sm',
 };
 
 const PADDING_CLASSES: Record<NonNullable<GlassCardProps['padding']>, string> = {

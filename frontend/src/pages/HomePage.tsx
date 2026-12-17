@@ -51,9 +51,9 @@ export function HomePage() {
             </a>
             <Link
               to="/chat/text"
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-white/80 backdrop-blur-md border border-white/90 text-ink font-display font-medium text-sm sm:text-base shadow-glass-sm hover:bg-white transition-all"
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-white/80 dark:bg-slate-800/80 backdrop-blur-md border border-white/90 dark:border-white/15 text-ink font-display font-medium text-sm sm:text-base shadow-glass-sm hover:bg-white dark:hover:bg-slate-800 transition-all"
             >
-              <MessageSquare className="w-4 h-4 text-accent-500" />
+              <MessageSquare className="w-4 h-4 text-accent-500 dark:text-accent-400" />
               <span>Try Text Chat</span>
             </Link>
           </div>
@@ -120,7 +120,7 @@ export function HomePage() {
                   />
                 </button>
                 {isOpen && (
-                  <div className="px-6 pb-4 text-xs sm:text-sm text-ink-secondary leading-relaxed border-t border-white/70 pt-3">
+                  <div className="px-6 pb-4 text-xs sm:text-sm text-ink-secondary leading-relaxed border-t border-white/70 dark:border-white/10 pt-3">
                     {faq.a}
                   </div>
                 )}

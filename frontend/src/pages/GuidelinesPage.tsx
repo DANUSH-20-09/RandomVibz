@@ -58,8 +58,8 @@ export function GuidelinesPage() {
           return (
             <GlassCard key={sec.title} variant="default" padding="lg" className="space-y-4">
               <div className="flex items-center gap-3">
-                <span className="w-10 h-10 rounded-2xl bg-cream border border-border flex items-center justify-center">
-                  <Icon className="w-5 h-5 text-accent-600" aria-hidden="true" />
+                <span className="w-10 h-10 rounded-2xl bg-cream dark:bg-slate-800/80 border border-border flex items-center justify-center">
+                  <Icon className="w-5 h-5 text-accent-600 dark:text-accent-400" aria-hidden="true" />
                 </span>
                 <h2 className="font-display text-xl font-semibold text-ink">{sec.title}</h2>
               </div>

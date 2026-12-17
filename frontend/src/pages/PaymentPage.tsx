@@ -121,7 +121,7 @@ export function PaymentPage() {
         {isLoading ? (
           <p className="text-sm text-ink-secondary py-6">Loading transactions…</p>
         ) : !historyData || historyData.length === 0 ? (
-          <div className="rounded-2xl bg-cream border border-border p-8 text-center text-sm text-ink-secondary">
+          <div className="rounded-2xl bg-cream dark:bg-slate-800/80 border border-border p-8 text-center text-sm text-ink-secondary">
             No payment transactions recorded on this account yet.
           </div>
         ) : (

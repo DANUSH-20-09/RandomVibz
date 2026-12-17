@@ -139,8 +139,8 @@ export function GoogleSignInButton({
 
   if (configState.loading || submitting) {
     return (
-      <div className="flex items-center justify-center gap-2.5 py-3.5 px-5 rounded-2xl bg-surface-secondary border border-border text-sm text-ink-secondary">
-        <Loader2 className="w-4 h-4 animate-spin text-accent-600" />
+      <div className="flex items-center justify-center gap-2.5 py-3.5 px-5 rounded-2xl bg-surface-secondary dark:bg-slate-800/80 border border-border text-sm text-ink-secondary">
+        <Loader2 className="w-4 h-4 animate-spin text-accent-600 dark:text-accent-400" />
         <span>{submitting ? 'Signing in with Google…' : 'Loading Google Sign-In…'}</span>
       </div>
     );
@@ -148,9 +148,9 @@ export function GoogleSignInButton({
 
   if (!configState.configured) {
     return (
-      <div className="rounded-2xl bg-cream border border-border p-4 text-left space-y-2">
+      <div className="rounded-2xl bg-cream dark:bg-slate-800/80 border border-border p-4 text-left space-y-2">
         <div className="flex items-center gap-2 text-sm font-semibold text-ink">
-          <ShieldAlert className="w-4 h-4 text-accent-600 shrink-0" />
+          <ShieldAlert className="w-4 h-4 text-accent-600 dark:text-accent-400 shrink-0" />
           <span>Google OAuth Client ID Required</span>
         </div>
         <p className="text-xs text-ink-secondary leading-relaxed">

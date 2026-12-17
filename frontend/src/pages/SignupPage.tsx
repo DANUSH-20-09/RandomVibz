@@ -38,7 +38,7 @@ export function SignupPage() {
             onError={(msg) => setError(msg)}
           />
 
-          <div className="rounded-2xl bg-cream border border-border p-5 space-y-2.5">
+          <div className="rounded-2xl bg-cream dark:bg-slate-800/80 border border-border p-5 space-y-2.5">
             <p className="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
               What happens after Google Sign-In
             </p>
@@ -48,8 +48,8 @@ export function SignupPage() {
               'Enter real one-to-one Video or Text matching immediately',
             ].map((item) => (
               <div key={item} className="flex items-center gap-2.5 text-sm text-ink">
-                <span className="w-5 h-5 rounded-full bg-white border border-border flex items-center justify-center shrink-0">
-                  <Check className="w-3 h-3 text-accent-600" />
+                <span className="w-5 h-5 rounded-full bg-white dark:bg-slate-700 border border-border flex items-center justify-center shrink-0">
+                  <Check className="w-3 h-3 text-accent-600 dark:text-accent-400" />
                 </span>
                 <span>{item}</span>
               </div>
@@ -58,10 +58,10 @@ export function SignupPage() {
 
           <div className="flex items-center justify-between pt-2 border-t border-border text-xs text-ink-secondary">
             <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-accent-600" />
+              <ShieldCheck className="w-4 h-4 text-accent-600 dark:text-accent-400" />
               No duplicate accounts allowed
             </span>
-            <Link to="/login" className="font-semibold text-accent-700 hover:underline">
+            <Link to="/login" className="font-semibold text-accent-700 dark:text-accent-300 hover:underline">
               Already signed up? Sign in →
             </Link>
           </div>

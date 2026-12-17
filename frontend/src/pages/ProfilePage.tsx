@@ -121,19 +121,19 @@ export function ProfilePage() {
         </div>
 
         <div className="grid sm:grid-cols-3 gap-3 pt-4 border-t border-border text-xs">
-          <div className="rounded-2xl bg-white/80 border border-border p-3.5">
+          <div className="rounded-2xl bg-white/80 dark:bg-slate-800/80 border border-border p-3.5">
             <p className="text-ink-secondary flex items-center gap-1.5">
-              <Globe className="w-3.5 h-3.5 text-accent-600" /> Country
+              <Globe className="w-3.5 h-3.5 text-accent-600 dark:text-accent-400" /> Country
             </p>
             <p className="font-semibold text-ink mt-1">{user?.country || 'Global'}</p>
           </div>
-          <div className="rounded-2xl bg-white/80 border border-border p-3.5">
+          <div className="rounded-2xl bg-white/80 dark:bg-slate-800/80 border border-border p-3.5">
             <p className="text-ink-secondary flex items-center gap-1.5">
-              <Languages className="w-3.5 h-3.5 text-accent-600" /> Language
+              <Languages className="w-3.5 h-3.5 text-accent-600 dark:text-accent-400" /> Language
             </p>
             <p className="font-semibold text-ink mt-1 uppercase">{user?.language || 'en'}</p>
           </div>
-          <div className="rounded-2xl bg-white/80 border border-border p-3.5">
+          <div className="rounded-2xl bg-white/80 dark:bg-slate-800/80 border border-border p-3.5">
             <p className="text-ink-secondary">Member Since</p>
             <p className="font-semibold text-ink mt-1">
               {user?.createdAt ? new Date(user.createdAt).toLocaleDateString() : 'Active'}

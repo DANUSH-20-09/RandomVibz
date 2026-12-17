@@ -62,10 +62,10 @@ export function PlatformFeatureCards() {
         return (
           <div
             key={item.title}
-            className="rounded-2xl bg-cream/90 backdrop-blur-md border border-white/90 p-4 shadow-glass-sm space-y-2 hover:shadow-glass hover:-translate-y-0.5 hover:border-accent-300/70 transition-all"
+            className="rounded-2xl bg-cream/90 dark:bg-slate-900/75 backdrop-blur-md border border-white/90 dark:border-white/15 p-4 shadow-glass-sm space-y-2 hover:shadow-glass hover:-translate-y-0.5 hover:border-accent-300/70 transition-all"
           >
-            <div className="mx-auto w-9 h-9 rounded-xl bg-white/90 border border-white shadow-glass-sm flex items-center justify-center">
-              <Icon className="w-4 h-4 text-accent-500" aria-hidden="true" />
+            <div className="mx-auto w-9 h-9 rounded-xl bg-white/90 dark:bg-slate-800/90 border border-white dark:border-white/15 shadow-glass-sm flex items-center justify-center">
+              <Icon className="w-4 h-4 text-accent-500 dark:text-accent-400" aria-hidden="true" />
             </div>
             <h2 className="font-display text-xs sm:text-sm font-bold text-ink">{item.title}</h2>
             <p className="text-[11px] text-ink-secondary leading-relaxed">{item.description}</p>
@@ -194,13 +194,13 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
 
       {/* Interest Tags Pill Input + Animated Prompt Preview + Language Picker */}
       <div className="space-y-2.5">
-        <div className="relative flex flex-wrap items-center gap-2 px-3.5 py-2.5 rounded-[18px] bg-white/90 backdrop-blur-md border border-white/90 shadow-glass-sm focus-within:border-accent-400 focus-within:bg-white focus-within:ring-4 focus-within:ring-accent-500/15 transition-all">
-          <Tag className="w-4 h-4 text-accent-500 shrink-0" aria-hidden="true" />
+        <div className="relative flex flex-wrap items-center gap-2 px-3.5 py-2.5 rounded-[18px] bg-white/90 dark:bg-slate-900/80 backdrop-blur-md border border-white/90 dark:border-white/15 shadow-glass-sm focus-within:border-accent-400 focus-within:bg-white dark:focus-within:bg-slate-900 focus-within:ring-4 focus-within:ring-accent-500/15 transition-all">
+          <Tag className="w-4 h-4 text-accent-500 dark:text-accent-400 shrink-0" aria-hidden="true" />
 
           {interests.map((tag) => (
             <span
               key={tag}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-accent-100 text-accent-800 text-xs font-medium"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-accent-100 dark:bg-accent-500/25 text-accent-800 dark:text-accent-200 text-xs font-medium"
             >
               <span>{tag}</span>
               <button
@@ -241,7 +241,7 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
             aria-label="Preferred language"
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
-            className="rounded-xl bg-cream/95 border border-white/85 shadow-glass-sm px-2.5 py-1.5 text-xs font-semibold text-ink focus:outline-none focus:border-accent-500"
+            className="rounded-xl bg-cream/95 dark:bg-slate-800/90 border border-white/85 dark:border-white/15 shadow-glass-sm px-2.5 py-1.5 text-xs font-semibold text-ink focus:outline-none focus:border-accent-500"
           >
             {QUICK_LANGUAGES.map((l) => (
               <option key={l.code || 'any'} value={l.code}>
@@ -256,8 +256,8 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
           <div
             className={`flex items-center gap-2.5 px-3.5 py-2 rounded-2xl border transition-all ${
               error && !adultConfirmed
-                ? 'bg-red-50/90 border-red-300'
-                : 'bg-cream/90 border-white/85 shadow-glass-sm'
+                ? 'bg-red-50/90 dark:bg-rose-950/75 border-red-300 dark:border-rose-500/40'
+                : 'bg-cream/90 dark:bg-slate-800/80 border-white/85 dark:border-white/15 shadow-glass-sm'
             }`}
           >
             <button
@@ -270,7 +270,7 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
                 setError('');
               }}
               className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
-                adultConfirmed ? 'bg-accent-500' : 'bg-cement-400'
+                adultConfirmed ? 'bg-accent-500' : 'bg-cement-400 dark:bg-slate-600'
               }`}
             >
               <span
@@ -281,7 +281,7 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
             </button>
             <span className="text-xs text-ink text-left leading-snug">
               I confirm <strong>18+</strong> &amp; accept{' '}
-              <Link to="/terms" className="text-accent-700 font-semibold hover:underline">
+              <Link to="/terms" className="text-accent-700 dark:text-accent-300 font-semibold hover:underline">
                 User Agreement
               </Link>
             </span>
@@ -292,7 +292,7 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
               type="button"
               disabled={launchingMode !== null}
               onClick={() => handleEnterChat('text')}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full border border-white/90 bg-white/90 backdrop-blur-md text-ink font-display font-bold text-sm shadow-glass-sm hover:bg-white hover:border-accent-300 transition-all disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full border border-white/90 dark:border-white/15 bg-white/90 dark:bg-slate-800/85 backdrop-blur-md text-ink font-display font-bold text-sm shadow-glass-sm hover:bg-white dark:hover:bg-slate-800 hover:border-accent-300 transition-all disabled:opacity-60"
             >
               {launchingMode === 'text' ? (
                 <Loader2 className="w-4 h-4 animate-spin text-accent-500" />
@@ -329,9 +329,9 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
       {!compact && <PlatformFeatureCards />}
 
       {/* Optional Plus & Google Account Link Row */}
-      <div className="pt-2 border-t border-white/80 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-secondary">
-        <Link to="/membership" className="inline-flex items-center gap-1.5 font-medium text-accent-700 hover:underline">
-          <Sparkles className="w-3.5 h-3.5 text-accent-500" />
+      <div className="pt-2 border-t border-white/80 dark:border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-secondary">
+        <Link to="/membership" className="inline-flex items-center gap-1.5 font-medium text-accent-700 dark:text-accent-300 hover:underline">
+          <Sparkles className="w-3.5 h-3.5 text-accent-500 dark:text-accent-400" />
           <span>Explore RandomVibz Plus (Badge &amp; Girls-Only Filter)</span>
         </Link>
         {!isAuthenticated && (
@@ -346,6 +346,6 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
 
 function cnCard(compact: boolean): string {
   return compact
-    ? 'max-w-2xl mx-auto space-y-3 rounded-[22px] bg-white/85 backdrop-blur-2xl border border-white/90 shadow-glass-lg'
-    : 'max-w-3xl mx-auto space-y-6 rounded-[22px] bg-white/85 backdrop-blur-2xl border border-white/90 shadow-glass-lg';
+    ? 'max-w-2xl mx-auto space-y-3 rounded-[22px] bg-white/85 dark:bg-slate-900/80 backdrop-blur-2xl border border-white/90 dark:border-white/15 shadow-glass-lg'
+    : 'max-w-3xl mx-auto space-y-6 rounded-[22px] bg-white/85 dark:bg-slate-900/80 backdrop-blur-2xl border border-white/90 dark:border-white/15 shadow-glass-lg';
 }

@@ -61,8 +61,8 @@ export function SafetyPage() {
           const Icon = item.icon;
           return (
             <GlassCard key={item.title} variant="cream" interactive padding="md" className="space-y-3">
-              <div className="w-11 h-11 rounded-2xl bg-white/90 border border-white shadow-glass-sm flex items-center justify-center">
-                <Icon className="w-5 h-5 text-accent-500" aria-hidden="true" />
+              <div className="w-11 h-11 rounded-2xl bg-white/90 dark:bg-slate-800/90 border border-white dark:border-white/15 shadow-glass-sm flex items-center justify-center">
+                <Icon className="w-5 h-5 text-accent-500 dark:text-accent-400" aria-hidden="true" />
               </div>
               <h2 className="font-display text-lg font-semibold text-ink">{item.title}</h2>
               <p className="text-sm text-ink-secondary leading-relaxed">{item.description}</p>

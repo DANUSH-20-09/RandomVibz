@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  darkMode: 'class',
   content: [
     './index.html',
     './src/**/*.{js,ts,jsx,tsx}',
@@ -29,15 +30,15 @@ export default {
           muted: '#F8F7F3',
         },
         ink: {
-          DEFAULT: '#292929',
-          secondary: '#6B6B68',
-          muted: '#8F8F8B',
-          subtle: '#B3B3AF',
+          DEFAULT: 'var(--rv-ink, #292929)',
+          secondary: 'var(--rv-ink-secondary, #6B6B68)',
+          muted: 'var(--rv-ink-muted, #8F8F8B)',
+          subtle: 'var(--rv-ink-subtle, #B3B3AF)',
         },
         border: {
-          DEFAULT: 'rgba(255, 255, 255, 0.72)',
-          strong: 'rgba(255, 255, 255, 0.88)',
-          subtle: '#E2E1DD',
+          DEFAULT: 'var(--rv-border, rgba(255, 255, 255, 0.72))',
+          strong: 'var(--rv-border-strong, rgba(255, 255, 255, 0.88))',
+          subtle: 'var(--rv-border-subtle, #E2E1DD)',
         },
         accent: {
           DEFAULT: '#8B79D9',

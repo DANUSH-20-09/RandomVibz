@@ -133,8 +133,8 @@ export function DashboardPage() {
             return (
               <Link key={action.to} to={action.to} className="block group">
                 <GlassCard variant="cream" interactive padding="md" className="h-full space-y-2.5">
-                  <div className="w-10 h-10 rounded-2xl bg-white border border-border shadow-glass-sm flex items-center justify-center group-hover:border-accent-300 transition-colors">
-                    <Icon className="w-5 h-5 text-accent-600" />
+                  <div className="w-10 h-10 rounded-2xl bg-white dark:bg-slate-800/85 border border-border shadow-glass-sm flex items-center justify-center group-hover:border-accent-300 transition-colors">
+                    <Icon className="w-5 h-5 text-accent-600 dark:text-accent-400" />
                   </div>
                   <h2 className="font-display text-lg font-semibold text-ink">{action.label}</h2>
                   <p className="text-xs text-ink-secondary">{action.description}</p>

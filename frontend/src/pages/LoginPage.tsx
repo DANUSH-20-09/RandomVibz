@@ -28,7 +28,7 @@ export function LoginPage() {
           </div>
 
           {error && (
-            <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-700 text-left">
+            <div className="p-3.5 rounded-2xl bg-red-50 dark:bg-rose-950/75 border border-red-200 dark:border-rose-500/35 text-xs text-red-700 dark:text-rose-200 text-left">
               {error}
             </div>
           )}
@@ -39,9 +39,9 @@ export function LoginPage() {
             onError={(msg) => setError(msg)}
           />
 
-          <div className="rounded-2xl bg-cream/95 border border-white/85 shadow-glass-sm p-4 text-left space-y-2 text-xs text-ink-secondary">
+          <div className="rounded-2xl bg-cream/95 dark:bg-slate-800/80 border border-white/85 dark:border-white/15 shadow-glass-sm p-4 text-left space-y-2 text-xs text-ink-secondary">
             <div className="flex items-center gap-2 font-medium text-ink">
-              <ShieldCheck className="w-4 h-4 text-accent-600 shrink-0" />
+              <ShieldCheck className="w-4 h-4 text-accent-600 dark:text-accent-400 shrink-0" />
               <span>Why Google Sign-In only?</span>
             </div>
             <p className="leading-relaxed">
@@ -52,7 +52,7 @@ export function LoginPage() {
           <div className="pt-2 border-t border-border text-xs text-ink-secondary flex flex-col gap-2">
             <p>
               New to RandomVibz?{' '}
-              <Link to="/signup" className="font-semibold text-accent-700 hover:underline">
+              <Link to="/signup" className="font-semibold text-accent-700 dark:text-accent-300 hover:underline">
                 Create account with Google
               </Link>
             </p>
