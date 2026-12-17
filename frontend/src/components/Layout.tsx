@@ -1,24 +1,21 @@
 import { Outlet, useLocation } from 'react-router-dom';
 import { Navbar } from './Navbar';
 import { Footer } from './Footer';
-import { ScenicMeadowBackground } from './ui';
+import { ScenicBackground } from './ui';
 
 export function Layout() {
   const { pathname } = useLocation();
   const isChatWorkspace = pathname.startsWith('/chat/video') || pathname.startsWith('/chat/text');
-  const isScenicLanding = pathname === '/' || pathname === '/match';
 
   return (
     <div
       className={
         isChatWorkspace
-          ? 'min-h-screen lg:h-screen lg:overflow-hidden bg-cement text-ink flex flex-col relative'
-          : isScenicLanding
-            ? 'min-h-screen bg-transparent text-ink flex flex-col relative'
-            : 'page-container bg-studio-canvas'
+          ? 'min-h-screen lg:h-screen lg:overflow-hidden bg-transparent text-ink flex flex-col relative'
+          : 'min-h-screen bg-transparent text-ink flex flex-col relative'
       }
     >
-      {isScenicLanding && <ScenicMeadowBackground />}
+      <ScenicBackground />
       <Navbar />
       <main
         className={

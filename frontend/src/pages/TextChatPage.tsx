@@ -444,22 +444,22 @@ export function TextChatPage() {
 
   return (
     <PageTransition className="flex-1 min-h-0 flex flex-col w-full max-w-5xl mx-auto px-3 sm:px-6 pb-2">
-      <div className="flex-1 min-h-0 flex flex-col rounded-3xl bg-white/80 backdrop-blur-2xl border border-white/85 shadow-glass-lg overflow-hidden">
+      <div className="flex-1 min-h-0 frosted-chat-portal flex flex-col overflow-hidden">
         {/* Header Bar: Connection Status, Rules, Safety Actions */}
-        <div className="p-4 sm:p-5 border-b border-white/80 bg-cream/75 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="p-4 sm:p-5 border-b border-white/65 bg-white/35 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-accent-600" />
               <span
                 className={cn(
                   'font-display font-bold text-sm sm:text-base',
-                  wsError ? 'text-rose-600' : 'text-ink'
+                  wsError ? 'text-rose-600' : 'text-[#151515]'
                 )}
               >
                 {statusHeadline}
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#4b5058]">
               <span className="px-1.5 py-0.5 rounded bg-accent-600 text-white text-[10px] font-extrabold">
                 18+
               </span>
@@ -494,8 +494,8 @@ export function TextChatPage() {
 
         {/* Direct-Entry Inline 18+ Gate when opened without passing through / */}
         {(!isAuthenticated || !user?.isAdult) && (
-          <div className="px-4 py-2.5 bg-cream/85 border-b border-white/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+          <div className="px-4 py-2.5 bg-white/40 border-b border-white/65 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-[#151515] cursor-pointer">
               <input
                 type="checkbox"
                 checked={guestAdultChecked}
@@ -513,26 +513,26 @@ export function TextChatPage() {
         )}
 
         {/* Messages Feed */}
-        <div ref={feedContainerRef} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5 bg-cream/40">
+        <div ref={feedContainerRef} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5 bg-transparent">
           {messages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center px-4 space-y-2">
               {chatState === 'queued' || chatState === 'connecting_ws' ? (
                 <>
                   <Loader2 className="w-7 h-7 text-accent-600 animate-spin" />
-                  <p className="text-sm font-medium text-ink">{statusHeadline}</p>
+                  <p className="text-sm font-medium text-[#151515]">{statusHeadline}</p>
                   {interests.length > 0 && (
-                    <p className="text-xs text-ink-secondary">
+                    <p className="text-xs text-[#4b5058]">
                       Matching interests: {interests.join(', ')}
                     </p>
                   )}
                 </>
               ) : (
                 <>
-                  <p className="font-display font-semibold text-ink">
+                  <p className="font-display font-semibold text-[#151515]">
                     Ready for real-time text chat
                   </p>
-                  <p className="text-xs text-ink-secondary max-w-sm">
-                    Press <span className="font-semibold text-ink">Start (Esc)</span> below to get paired randomly, or switch to{' '}
+                  <p className="text-xs text-[#4b5058] max-w-sm">
+                    Press <span className="font-semibold text-[#151515]">Start (Esc)</span> below to get paired randomly, or switch to{' '}
                     <Link to="/chat/video" className="text-accent-700 underline font-medium">
                       Video Chat
                     </Link>
@@ -670,12 +670,12 @@ export function TextChatPage() {
         )}
 
         {/* Bottom Filter Pills + Start/Next/Stop (Esc) + Message Composer */}
-        <div className="p-3 sm:p-4 bg-white/80 backdrop-blur-xl border-t border-white/85 space-y-2.5 shrink-0">
+        <div className="p-3 sm:p-4 bg-white/45 border-t border-white/65 space-y-2.5 shrink-0">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setFilterOpen((o) => !o)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-cream/95 hover:bg-white border border-white/90 shadow-glass-sm text-xs font-semibold text-ink transition-all"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/80 hover:bg-white border border-white/90 shadow-glass-sm text-xs font-semibold text-[#151515] transition-all"
             >
               <Globe className="w-3.5 h-3.5 text-accent-500" />
               <span>{currentLangLabel}</span>
@@ -744,7 +744,7 @@ export function TextChatPage() {
               )}
             </button>
 
-            <div className="flex-1 flex items-center gap-1.5 px-3.5 rounded-2xl bg-cream/95 border border-white/90 shadow-glass-sm focus-within:border-accent-400 focus-within:bg-white transition-all">
+            <div className="flex-1 flex items-center gap-1.5 px-3.5 rounded-2xl bg-white/80 border border-white/90 shadow-glass-sm focus-within:border-accent-400 focus-within:bg-white transition-all">
               <input
                 type="text"
                 value={messageInput}

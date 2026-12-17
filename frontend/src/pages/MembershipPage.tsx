@@ -103,8 +103,8 @@ export function MembershipPage() {
           <Sparkles className="w-3.5 h-3.5" />
           One Simple Plan · Zero Hidden Tiers
         </GlassBadge>
-        <h1 className="font-display text-4xl font-bold text-ink">{plan.name}</h1>
-        <p className="text-ink-secondary max-w-2xl mx-auto leading-relaxed">
+        <h1 className="font-display text-4xl font-bold text-[#151515]">{plan.name}</h1>
+        <p className="text-[#4b5058] max-w-2xl mx-auto leading-relaxed">
           {plan.description}
         </p>
       </div>
@@ -115,7 +115,7 @@ export function MembershipPage() {
         </div>
       )}
 
-      <GlassCard variant="elevated" padding="lg" className="grid md:grid-cols-12 gap-8 items-center">
+      <GlassCard variant="elevated" padding="lg" className="frosted-pricing-portal grid md:grid-cols-12 gap-8 items-center">
         <div className="md:col-span-7 space-y-5">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-accent-50 border border-accent-200 flex items-center justify-center">
@@ -164,7 +164,7 @@ export function MembershipPage() {
             )}
           </ul>
 
-          <div className="p-3.5 rounded-2xl bg-cream/95 border border-white/85 shadow-glass-sm text-xs text-ink-secondary flex items-start gap-2">
+          <div className="p-3.5 rounded-2xl bg-white/65 backdrop-blur-md border border-white/80 shadow-glass-sm text-xs text-[#4b5058] flex items-start gap-2">
             <ShieldCheck className="w-4 h-4 text-accent-500 shrink-0 mt-0.5" />
             <span>
               Payments are verified server-side before entitlements activate. Core random video and text chat stays available to all verified members.
@@ -172,7 +172,7 @@ export function MembershipPage() {
           </div>
         </div>
 
-        <div className="md:col-span-5 rounded-3xl bg-cream/95 border border-white/90 shadow-glass p-6 space-y-5 text-center">
+        <div className="md:col-span-5 rounded-[20px] bg-white/70 backdrop-blur-md border border-white/85 shadow-glass p-6 space-y-5 text-center">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
               Global Pricing

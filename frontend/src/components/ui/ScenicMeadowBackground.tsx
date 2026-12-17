@@ -539,3 +539,5 @@ export function ScenicMeadowBackground() {
     />
   );
 }
+
+export { ScenicMeadowBackground as ScenicBackground };
