@@ -1,0 +1,63 @@
+// TURN Credential Service Unit Tests
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { TurnCredentialService } from '../turn.js';
+
+describe('TurnCredentialService', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // Mock config
+    vi.mock('../../config.js', () => ({
+      config: {
+        TURN_CREDENTIAL: 'test-turn-secret',
+        TURN_URLS: 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302,turn:turn.example.com:3478?transport=udp',
+      },
+    }));
+  });
+
+  afterEach(() => {
+    vi.resetModules();
+  });
+
+  describe('generateCredentials', () => {
+    it('should generate credentials with correct format', () => {
+      const credentials = TurnCredentialService.generateCredentials('user-123');
+
+      expect(credentials).toHaveProperty('urls');
+      expect(credentials).toHaveProperty('username');
+      expect(credentials).toHaveProperty('credential');
+      expect(credentials).toHaveProperty('ttl');
+      expect(credentials.ttl).toBe(86400);
+    });
+
+    it('should include userId in username', () => {
+      const credentials = TurnCredentialService.generateCredentials('user-123');
+      expect(credentials.username).toContain('user-123');
+    });
+
+    it('should generate valid HMAC credential', () => {
+      const credentials = TurnCredentialService.generateCredentials('user-123');
+      expect(credentials.credential).toBeDefined();
+      expect(typeof credentials.credential).toBe('string');
+      expect(credentials.credential.length).toBeGreaterThan(0);
+    });
+
+    it('should include STUN servers when configured', () => {
+      const credentials = TurnCredentialService.generateCredentials('user-123');
+      const stunUrls = credentials.urls.filter(u => u.startsWith('stun:'));
+      expect(stunUrls.length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  describe('validateCredentials', () => {
+    it('should validate correct format', () => {
+      const credentials = TurnCredentialService.generateCredentials('user-123');
+      const isValid = TurnCredentialService.validateCredentials(credentials.username, credentials.credential);
+      expect(isValid).toBe(true);
+    });
+
+    it('should reject invalid username', () => {
+      const isValid = TurnCredentialService.validateCredentials('invalid', 'credential');
+      expect(isValid).toBe(false);
+    });
+  });
+});

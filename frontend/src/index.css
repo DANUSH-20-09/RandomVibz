@@ -1,0 +1,185 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 10 10 15;
+    --foreground: 255 255 255;
+  }
+
+  * {
+    @apply border-dark-300;
+  }
+
+  body {
+    @apply bg-dark-500 text-white;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  ::selection {
+    @apply bg-primary-500/30 text-white;
+  }
+
+  /* Scrollbar styling */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    @apply bg-dark-500;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    @apply bg-dark-200 rounded-full;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-primary-500/50;
+  }
+}
+
+@layer components {
+  /* Button variants */
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 font-medium rounded-xl transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-dark-500 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-primary {
+    @apply btn bg-gradient-to-r from-primary-600 to-primary-500 text-white px-6 py-3 shadow-neon-purple hover:shadow-neon-pink hover:scale-[1.02] active:scale-[0.98];
+  }
+
+  .btn-secondary {
+    @apply btn bg-dark-300 text-white px-6 py-3 border border-dark-200 hover:bg-dark-200 hover:border-primary-500/50 active:scale-[0.98];
+  }
+
+  .btn-ghost {
+    @apply btn bg-transparent text-white px-4 py-2 hover:bg-white/5 active:scale-[0.98];
+  }
+
+  .btn-danger {
+    @apply btn bg-red-600/20 text-red-400 px-6 py-3 border border-red-500/30 hover:bg-red-600/30 hover:border-red-500/50 active:scale-[0.98];
+  }
+
+  .btn-neon {
+    @apply btn bg-transparent text-white px-6 py-3 border-2 border-primary-500 hover:bg-primary-500/10 hover:shadow-neon-purple transition-all duration-300;
+  }
+
+  /* Card variants */
+  .card {
+    @apply bg-dark-400/50 backdrop-blur-sm border border-dark-300 rounded-2xl shadow-card transition-all duration-300;
+  }
+
+  .card-hover {
+    @apply card hover:shadow-card-hover hover:border-primary-500/30 hover:scale-[1.01];
+  }
+
+  .card-neon {
+    @apply card border-primary-500/20 shadow-neon-purple;
+  }
+
+  /* Input variants */
+  .input {
+    @apply w-full bg-dark-400/50 border border-dark-300 text-white placeholder:text-dark-100 rounded-xl px-4 py-3 transition-all duration-200 focus:outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 focus:bg-dark-400;
+  }
+
+  .input-error {
+    @apply border-red-500/50 focus:border-red-500 focus:ring-red-500/20;
+  }
+
+  /* Label */
+  .label {
+    @apply block text-sm font-medium text-dark-100 mb-2;
+  }
+
+  /* Glass morphism */
+  .glass {
+    @apply bg-white/5 backdrop-blur-md border border-white/10;
+  }
+
+  .glass-strong {
+    @apply bg-white/10 backdrop-blur-lg border border-white/20;
+  }
+
+  /* Neon text */
+  .text-neon-purple {
+    @apply text-primary-400;
+  }
+
+  .text-neon-pink {
+    @apply text-pink-400;
+  }
+
+  .text-gradient {
+    @apply bg-gradient-to-r from-primary-400 to-pink-400 bg-clip-text text-transparent;
+  }
+
+  /* Page container */
+  .page-container {
+    @apply min-h-screen bg-dark-500 flex flex-col;
+  }
+
+  .page-content {
+    @apply flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8;
+  }
+
+  /* Video call */
+  .video-container {
+    @apply relative w-full h-full bg-black rounded-2xl overflow-hidden;
+  }
+
+  .video-element {
+    @apply w-full h-full object-cover;
+  }
+
+  .video-element-mirror {
+    @apply video-element -scale-x-100;
+  }
+
+  /* Chat */
+  .chat-message {
+    @apply max-w-[75%] px-4 py-2 rounded-2xl animate-slide-up;
+  }
+
+  .chat-message-own {
+    @apply chat-message bg-gradient-to-r from-primary-600 to-primary-500 text-white rounded-br-md self-end;
+  }
+
+  .chat-message-other {
+    @apply chat-message bg-dark-300 text-white rounded-bl-md self-start;
+  }
+
+  /* Animations */
+  .animate-in {
+    animation: fade-in 0.3s ease-out forwards;
+  }
+
+  .stagger-1 { animation-delay: 0.1s; }
+  .stagger-2 { animation-delay: 0.2s; }
+  .stagger-3 { animation-delay: 0.3s; }
+  .stagger-4 { animation-delay: 0.4s; }
+  .stagger-5 { animation-delay: 0.5s; }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .animate-delay-100 {
+    animation-delay: 100ms;
+  }
+
+  .animate-delay-200 {
+    animation-delay: 200ms;
+  }
+
+  .animate-delay-300 {
+    animation-delay: 300ms;
+  }
+}
