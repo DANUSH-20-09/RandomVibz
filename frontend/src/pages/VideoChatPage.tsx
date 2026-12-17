@@ -26,6 +26,7 @@ import {
 import { useAuth } from '../hooks/useAuth';
 import { createAuthenticatedWebSocket } from '../utils/wsClient';
 import { SafetyActionModal } from '../components/SafetyActionModal';
+import { BrandMark } from '../components/BrandLogo';
 import { PageTransition, cn } from '../components/ui';
 import type { ServerMessage, RtcSessionDescriptionPayload, RtcIceCandidatePayload } from '@randomvibz/shared';
 
@@ -901,10 +902,8 @@ export function VideoChatPage() {
             </div>
 
             {/* Bottom-left subtle RandomVibz Watermark */}
-            <div className="absolute bottom-3 left-3 z-10 pointer-events-none select-none flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border border-white/85 dark:border-white/15 shadow-glass-sm">
-              <div className="w-5 h-5 rounded-lg bg-gradient-to-br from-accent-500 to-accent-600 flex items-center justify-center text-white text-[10px] font-bold shadow-xs">
-                RV
-              </div>
+            <div className="absolute bottom-3 left-3 z-10 pointer-events-none select-none flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/90 dark:bg-slate-900/85 backdrop-blur-md border border-white/90 dark:border-white/15 shadow-glass-sm">
+              <BrandMark className="w-4 h-4 shrink-0" />
               <span className="font-display font-bold text-xs tracking-tight text-ink">
                 randomvibz<span className="text-ink-secondary font-normal">.com</span>
               </span>

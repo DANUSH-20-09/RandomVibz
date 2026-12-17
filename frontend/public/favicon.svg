@@ -1,12 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <rect width="32" height="32" rx="10" fill="#F4F1EB" />
-  <rect x="0.75" y="0.75" width="30.5" height="30.5" rx="9.25" stroke="#E4E4E2" stroke-width="1.5" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="rv-favicon-grad" gradientUnits="userSpaceOnUse" x1="12" y1="16" x2="50" y2="28">
+      <stop offset="0%" stop-color="#0044FF" />
+      <stop offset="32%" stop-color="#2A46F5" />
+      <stop offset="56%" stop-color="#E61965" />
+      <stop offset="78%" stop-color="#0AB85E" />
+      <stop offset="100%" stop-color="#00C853" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#FFFFFF" />
+  <rect x="1" y="1" width="62" height="62" rx="15" stroke="#E4E4E2" stroke-width="2" />
   <path
-    d="M7.5 11.5A4.5 4.5 0 0112 7h8a4.5 4.5 0 014.5 4.5v5.5A4.5 4.5 0 0120 21.5h-4l-4.5 3.5v-3.5H12a4.5 4.5 0 01-4.5-4.5v-5.5z"
-    stroke="#8B75D7"
-    stroke-width="2"
-    stroke-linejoin="round"
+    d="M 12 43 V 10 H 28 A 10 9.5 0 0 1 28 29 H 20 L 36 54 L 53 18"
+    stroke="url(#rv-favicon-grad)"
+    stroke-width="4.6"
+    stroke-linecap="butt"
+    stroke-linejoin="miter"
+    stroke-miterlimit="10"
   />
-  <circle cx="13.5" cy="14" r="1.5" fill="#252525" />
-  <circle cx="18.5" cy="14" r="1.5" fill="#8B75D7" />
 </svg>
