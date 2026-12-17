@@ -47,9 +47,16 @@ function AppRoutes() {
           <Route path="/chat/video" element={<VideoChatPage />} />
 
           {/* Optional Account Auth Pages */}
-          <Route path="/login" element={isAuthenticated ? <Navigate to={postAuthRoute} replace /> : <LoginPage />} />
-          <Route path="/signup" element={isAuthenticated ? <Navigate to={postAuthRoute} replace /> : <SignupPage />} />
+          <Route
+            path="/login"
+            element={isAuthenticated && !user?.username?.startsWith('guest_') ? <Navigate to={postAuthRoute} replace /> : <LoginPage />}
+          />
+          <Route
+            path="/signup"
+            element={isAuthenticated && !user?.username?.startsWith('guest_') ? <Navigate to={postAuthRoute} replace /> : <SignupPage />}
+          />
 
+          <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/membership" element={<MembershipPage />} />
           <Route path="/safety" element={<SafetyPage />} />
           <Route path="/guidelines" element={<GuidelinesPage />} />
@@ -65,7 +72,6 @@ function AppRoutes() {
 
           {/* Account & Billing Pages (require signed account) */}
           <Route element={<ProtectedRoute />}>
-            <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/subscription" element={<SubscriptionPage />} />
             <Route path="/payment" element={<PaymentPage />} />

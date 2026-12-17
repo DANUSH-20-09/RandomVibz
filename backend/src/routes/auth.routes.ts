@@ -6,9 +6,13 @@ import {
   GoogleAuthSchema,
   OnboardingSchema,
   GuestAuthSchema,
+  EmailRegisterSchema,
+  EmailLoginSchema,
   type GoogleAuthInput,
   type OnboardingInput,
   type GuestAuthInput,
+  type EmailRegisterInput,
+  type EmailLoginInput,
 } from '@randomvibz/shared';
 import { UserStatus } from '@prisma/client';
 import { config, isGoogleOAuthConfigured } from '../config.js';
@@ -26,6 +30,7 @@ import {
 } from '../services/auth-tokens.js';
 import { isAtLeast18 } from '../utils/age.js';
 import { getMembershipStatusForUser } from '../services/payment.service.js';
+import { hashPassword, verifyPassword } from '../services/password.js';
 import { logger } from '../utils/logger.js';
 
 export async function registerAuthRoutes(app: FastifyInstance) {
@@ -220,6 +225,203 @@ export async function registerAuthRoutes(app: FastifyInstance) {
             isPremium: membershipStatus.isActive,
             premiumBadge: membershipStatus.entitlements.premiumBadge,
             createdAt: user.createdAt.toISOString(),
+          },
+          tokens: {
+            accessToken: tokens.accessToken,
+            expiresIn: config.JWT_ACCESS_EXPIRY,
+          },
+        },
+      };
+    }
+  );
+
+  // Email ID Registration (clean onboarding for RandomVibz Plus buyers & email accounts)
+  app.post<{ Body: EmailRegisterInput }>(
+    '/api/auth/email/register',
+    { schema: { body: EmailRegisterSchema } },
+    async (request, reply) => {
+      const email = request.body.email.trim().toLowerCase();
+      const { password, displayName, country, language } = request.body;
+
+      const existing = await app.prisma.user.findUnique({ where: { email } });
+      if (existing) {
+        return reply.status(409).send({
+          success: false,
+          error: {
+            code: 'EMAIL_EXISTS',
+            message: 'An account with this email already exists. Please sign in instead.',
+          },
+        });
+      }
+
+      const passwordHash = await hashPassword(password);
+
+      // Upgrade active guest session in-place if cookie exists cleanly
+      let user = null;
+      const existingToken = request.cookies?.accessToken;
+      if (existingToken) {
+        try {
+          const decoded = jwt.verify(existingToken, config.JWT_SECRET) as { sub: string };
+          const guestUser = await app.prisma.user.findUnique({ where: { id: decoded.sub } });
+          if (
+            guestUser &&
+            guestUser.username.startsWith('guest_') &&
+            guestUser.isActive &&
+            !guestUser.isSuspended
+          ) {
+            user = await app.prisma.user.update({
+              where: { id: guestUser.id },
+              data: {
+                email,
+                username: generateUsernameFromEmail(email),
+                passwordHash,
+                displayName:
+                  displayName?.trim() ||
+                  (guestUser.displayName && guestUser.displayName !== 'Stranger'
+                    ? guestUser.displayName
+                    : email.split('@')[0].slice(0, 24)),
+                isAdult: true,
+                onboardingCompleted: true,
+                termsAcceptedAt: guestUser.termsAcceptedAt ?? new Date(),
+                country: country ?? guestUser.country,
+                language: language || guestUser.language,
+                status: UserStatus.ONLINE,
+                lastActiveAt: new Date(),
+              },
+            });
+          }
+        } catch {
+          user = null;
+        }
+      }
+
+      if (!user) {
+        user = await app.prisma.user.create({
+          data: {
+            email,
+            username: generateUsernameFromEmail(email),
+            passwordHash,
+            displayName: displayName?.trim() || email.split('@')[0].slice(0, 24),
+            isAdult: true,
+            onboardingCompleted: true,
+            termsAcceptedAt: new Date(),
+            country: country ?? null,
+            language: language || 'en',
+            status: UserStatus.ONLINE,
+          },
+        });
+      }
+
+      const tokens = await issueSessionTokens(user, app.prisma);
+      setAuthCookies(reply, tokens);
+      const membershipStatus = await getMembershipStatusForUser(app.prisma, user.id);
+
+      logger.info({ userId: user.id }, 'Email registration succeeded');
+      return {
+        success: true,
+        data: {
+          user: {
+            id: user.id,
+            email: user.email,
+            username: user.username,
+            displayName: user.displayName,
+            bio: user.bio,
+            avatarUrl: user.avatarUrl,
+            country: user.country,
+            language: user.language,
+            status: user.status,
+            role: user.role,
+            isAdult: user.isAdult,
+            onboardingCompleted: user.onboardingCompleted,
+            gender: user.gender,
+            showCountry: user.showCountry,
+            showLanguage: user.showLanguage,
+            allowRandomMatch: user.allowRandomMatch,
+            isPremium: membershipStatus.isActive,
+            premiumBadge: membershipStatus.entitlements.premiumBadge,
+            createdAt: user.createdAt.toISOString(),
+          },
+          tokens: {
+            accessToken: tokens.accessToken,
+            expiresIn: config.JWT_ACCESS_EXPIRY,
+          },
+        },
+      };
+    }
+  );
+
+  // Email ID Sign In
+  app.post<{ Body: EmailLoginInput }>(
+    '/api/auth/email/login',
+    { schema: { body: EmailLoginSchema } },
+    async (request, reply) => {
+      const email = request.body.email.trim().toLowerCase();
+      const { password } = request.body;
+
+      const user = await app.prisma.user.findUnique({ where: { email } });
+      if (!user || !user.passwordHash) {
+        return reply.status(401).send({
+          success: false,
+          error: {
+            code: 'INVALID_CREDENTIALS',
+            message: user && user.googleId
+              ? 'This email uses Google Sign-In. Click Continue with Google above.'
+              : 'Invalid email address or password.',
+          },
+        });
+      }
+
+      const validPassword = await verifyPassword(password, user.passwordHash);
+      if (!validPassword) {
+        return reply.status(401).send({
+          success: false,
+          error: {
+            code: 'INVALID_CREDENTIALS',
+            message: 'Invalid email address or password.',
+          },
+        });
+      }
+
+      if (!user.isActive || user.isSuspended) {
+        return reply.status(403).send({
+          success: false,
+          error: { code: 'ACCOUNT_DISABLED', message: 'Account is disabled or suspended' },
+        });
+      }
+
+      const updatedUser = await app.prisma.user.update({
+        where: { id: user.id },
+        data: { status: UserStatus.ONLINE, lastActiveAt: new Date() },
+      });
+
+      const tokens = await issueSessionTokens(updatedUser, app.prisma);
+      setAuthCookies(reply, tokens);
+      const membershipStatus = await getMembershipStatusForUser(app.prisma, updatedUser.id);
+
+      logger.info({ userId: updatedUser.id }, 'Email login succeeded');
+      return {
+        success: true,
+        data: {
+          user: {
+            id: updatedUser.id,
+            email: updatedUser.email,
+            username: updatedUser.username,
+            displayName: updatedUser.displayName,
+            bio: updatedUser.bio,
+            avatarUrl: updatedUser.avatarUrl,
+            country: updatedUser.country,
+            language: updatedUser.language,
+            status: updatedUser.status,
+            role: updatedUser.role,
+            isAdult: updatedUser.isAdult,
+            onboardingCompleted: updatedUser.onboardingCompleted,
+            gender: updatedUser.gender,
+            showCountry: updatedUser.showCountry,
+            showLanguage: updatedUser.showLanguage,
+            allowRandomMatch: updatedUser.allowRandomMatch,
+            isPremium: membershipStatus.isActive,
+            premiumBadge: membershipStatus.entitlements.premiumBadge,
+            createdAt: updatedUser.createdAt.toISOString(),
           },
           tokens: {
             accessToken: tokens.accessToken,

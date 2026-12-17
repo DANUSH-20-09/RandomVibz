@@ -2,13 +2,8 @@
 import crypto from 'crypto';
 import Stripe from 'stripe';
 import Razorpay from 'razorpay';
-import {
-  PrismaClient,
-  PaymentProvider,
-  PaymentStatus,
-  MembershipStatus,
-  GenderOption,
-} from '@prisma/client';
+import { PrismaClient, PaymentProvider, PaymentStatus, MembershipStatus, GenderOption, Prisma } from '@prisma/client';
+import type { MembershipDuration } from '@randomvibz/shared';
 import { config } from '../config.js';
 import { logger } from '../utils/logger.js';
 import { computeCheckoutPricingForCountry } from './geo.service.js';
@@ -143,6 +138,8 @@ export async function activateMembershipFromVerifiedPayment(
     providerPaymentId?: string;
     amountCents: number;
     currency: string;
+    durationMs?: number;
+    durationLabel?: string;
     externalCustomerId?: string;
     externalSubscriptionId?: string;
   }
@@ -162,9 +159,15 @@ export async function activateMembershipFromVerifiedPayment(
         ? existingMembership.currentPeriodEnd
         : now;
 
-    const nextPeriodEnd = new Date(
-      baseDate.getTime() + plan.billingIntervalDays * 24 * 60 * 60 * 1000
-    );
+    const effectiveDurationMs =
+      params.durationMs && params.durationMs > 0
+        ? params.durationMs
+        : plan.billingIntervalDays * 24 * 60 * 60 * 1000;
+
+    const nextPeriodEnd = new Date(baseDate.getTime() + effectiveDurationMs);
+    const passDescription = params.durationLabel
+      ? `${plan.name} (${params.durationLabel})`
+      : `${plan.name} (${plan.billingIntervalDays} days)`;
 
     const membership = await tx.membership.upsert({
       where: { userId: params.userId },
@@ -204,7 +207,7 @@ export async function activateMembershipFromVerifiedPayment(
           amountCents: params.amountCents,
           currency: params.currency,
           status: PaymentStatus.SUCCEEDED,
-          description: `${plan.name} (${plan.billingIntervalDays} days)`,
+          description: passDescription,
           verifiedAt: now,
         },
         update: {
@@ -225,7 +228,7 @@ export async function activateMembershipFromVerifiedPayment(
           amountCents: params.amountCents,
           currency: params.currency,
           status: PaymentStatus.SUCCEEDED,
-          description: `${plan.name} (${plan.billingIntervalDays} days)`,
+          description: passDescription,
           verifiedAt: now,
         },
         update: {
@@ -270,8 +273,17 @@ export async function createCheckoutForUser(
   prisma: PrismaClient,
   user: { id: string; email: string },
   provider: PaymentProvider,
-  countryCode = 'US'
+  countryCode = 'US',
+  durationTier: MembershipDuration = '1M',
+  paymentMethod: 'UPI' | 'CARD' | 'WALLET' = countryCode.toUpperCase() === 'IN' ? 'UPI' : 'CARD'
 ) {
+  if (user.email.endsWith('@guest.randomvibz.local')) {
+    throw Object.assign(
+      new Error('Please sign in with your Email ID or Google account before purchasing RandomVibz Plus.'),
+      { statusCode: 401, code: 'EMAIL_LOGIN_REQUIRED' }
+    );
+  }
+
   const plan = await getOrCreateMembershipConfig(prisma);
 
   if (!plan.isActive) {
@@ -281,10 +293,17 @@ export async function createCheckoutForUser(
     });
   }
 
-  // Strictly lock amount & currency on backend from verified request country
-  const lockedPricing = computeCheckoutPricingForCountry(countryCode, plan.billingIntervalDays);
+  // Strictly lock amount, currency & pass duration on backend from verified request IP country + chosen duration
+  const lockedPricing = computeCheckoutPricingForCountry(countryCode, durationTier);
   const lockedAmount = lockedPricing.amountSmallestUnit;
   const lockedCurrency = lockedPricing.currency;
+  const txMetadata: Prisma.InputJsonValue = {
+    durationTier,
+    durationMs: lockedPricing.durationMs,
+    durationLabel: lockedPricing.durationLabel,
+    paymentMethod,
+    countryCode: countryCode.toUpperCase(),
+  };
 
   if (provider === PaymentProvider.STRIPE) {
     const stripe = getStripeClient();
@@ -298,6 +317,7 @@ export async function createCheckoutForUser(
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       customer_email: user.email,
+      billing_address_collection: 'auto',
       line_items: [
         {
           quantity: 1,
@@ -305,7 +325,7 @@ export async function createCheckoutForUser(
             currency: lockedCurrency.toLowerCase(),
             unit_amount: lockedAmount,
             product_data: {
-              name: plan.name,
+              name: `${plan.name} — ${lockedPricing.durationLabel}`,
               description: plan.description,
             },
           },
@@ -315,6 +335,9 @@ export async function createCheckoutForUser(
         userId: user.id,
         planSlug: plan.slug,
         countryCode: countryCode.toUpperCase(),
+        durationTier,
+        durationMs: String(lockedPricing.durationMs),
+        durationLabel: lockedPricing.durationLabel,
       },
       success_url: `${config.FRONTEND_URL}/payment?provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${config.FRONTEND_URL}/payment?canceled=1`,
@@ -328,7 +351,8 @@ export async function createCheckoutForUser(
         amountCents: lockedAmount,
         currency: lockedCurrency,
         status: PaymentStatus.PENDING,
-        description: `${plan.name} checkout`,
+        description: `${plan.name} (${lockedPricing.durationLabel})`,
+        metadata: txMetadata,
       },
     });
 
@@ -338,10 +362,12 @@ export async function createCheckoutForUser(
       checkoutUrl: session.url,
       amount: lockedAmount,
       currency: lockedCurrency,
+      durationTier,
+      durationLabel: lockedPricing.durationLabel,
     };
   }
 
-  // Razorpay order creation (backend-locked pricing by IP country)
+  // Razorpay order creation (supports UPI PhonePe/GPay/Paytm & INR cards in India, plus International USD cards)
   const razorpay = getRazorpayClient();
   if (!razorpay) {
     throw Object.assign(
@@ -358,6 +384,9 @@ export async function createCheckoutForUser(
       userId: user.id,
       planSlug: plan.slug,
       countryCode: countryCode.toUpperCase(),
+      durationTier,
+      durationLabel: lockedPricing.durationLabel,
+      paymentMethod,
     },
   });
 
@@ -369,7 +398,8 @@ export async function createCheckoutForUser(
       amountCents: lockedAmount,
       currency: lockedCurrency,
       status: PaymentStatus.PENDING,
-      description: `${plan.name} Razorpay order`,
+      description: `${plan.name} (${lockedPricing.durationLabel})`,
+      metadata: txMetadata,
     },
   });
 
@@ -379,6 +409,10 @@ export async function createCheckoutForUser(
     amount: lockedAmount,
     currency: lockedCurrency,
     keyId: config.RAZORPAY_KEY_ID,
+    durationTier,
+    durationLabel: lockedPricing.durationLabel,
+    preferredMethod: paymentMethod,
+    customerEmail: user.email,
   };
 }
 
@@ -415,6 +449,8 @@ export async function verifyStripePaymentForUser(
     typeof session.payment_intent === 'string'
       ? session.payment_intent
       : session.payment_intent?.id;
+  const metaDurationMs = session.metadata?.durationMs ? Number(session.metadata.durationMs) : undefined;
+  const metaDurationLabel = session.metadata?.durationLabel || undefined;
 
   return activateMembershipFromVerifiedPayment(prisma, {
     userId,
@@ -423,6 +459,8 @@ export async function verifyStripePaymentForUser(
     providerPaymentId: paymentIntentId,
     amountCents: session.amount_total ?? 999,
     currency: (session.currency || 'usd').toUpperCase(),
+    durationMs: metaDurationMs,
+    durationLabel: metaDurationLabel,
     externalCustomerId:
       typeof session.customer === 'string' ? session.customer : undefined,
   });
@@ -482,6 +520,8 @@ export async function verifyRazorpayPaymentForUser(
     });
   }
 
+  const meta = (pendingTx.metadata ?? {}) as { durationMs?: number; durationLabel?: string };
+
   return activateMembershipFromVerifiedPayment(prisma, {
     userId,
     provider: PaymentProvider.RAZORPAY,
@@ -489,6 +529,8 @@ export async function verifyRazorpayPaymentForUser(
     providerPaymentId: params.paymentId,
     amountCents: pendingTx.amountCents,
     currency: pendingTx.currency,
+    durationMs: typeof meta.durationMs === 'number' ? meta.durationMs : undefined,
+    durationLabel: meta.durationLabel,
   });
 }
 
@@ -515,6 +557,9 @@ export async function handleStripeWebhookEvent(
     const session = event.data.object as Stripe.Checkout.Session;
     const userId = session.metadata?.userId;
     if (userId && session.payment_status === 'paid') {
+      const metaDurationMs = session.metadata?.durationMs
+        ? Number(session.metadata.durationMs)
+        : undefined;
       await activateMembershipFromVerifiedPayment(prisma, {
         userId,
         provider: PaymentProvider.STRIPE,
@@ -525,6 +570,8 @@ export async function handleStripeWebhookEvent(
             : undefined,
         amountCents: session.amount_total ?? 999,
         currency: (session.currency || 'usd').toUpperCase(),
+        durationMs: metaDurationMs,
+        durationLabel: session.metadata?.durationLabel || undefined,
       });
     }
   } else {

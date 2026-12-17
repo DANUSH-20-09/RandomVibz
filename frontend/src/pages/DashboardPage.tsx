@@ -13,14 +13,15 @@ import {
   Pencil,
   Check,
   X,
+  Mail,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
+import { useGeoLocation } from '../hooks/useGeoLocation';
 import {
   DISPLAY_NAME_STORAGE_KEY,
   validateDisplayNameInput,
   getSavedDisplayName,
 } from '../utils/displayName';
-import { useGeoLocation } from '../hooks/useGeoLocation';
 import { GlassCard, GlassBadge, PageTransition } from '../components/ui';
 
 interface UserStatsData {
@@ -32,7 +33,7 @@ interface UserStatsData {
 }
 
 export function DashboardPage() {
-  const { user, updateProfile } = useAuth();
+  const { user, isAuthenticated, updateProfile } = useAuth();
   const { geo, isDevMode, devCountryOverride, setDevCountryOverride } = useGeoLocation();
 
   const [savedLocalName, setSavedLocalName] = useState<string | undefined>(() => getSavedDisplayName());
@@ -42,6 +43,7 @@ export function DashboardPage() {
   const [savingName, setSavingName] = useState(false);
   const [nameSavedFlash, setNameSavedFlash] = useState(false);
 
+  const canFetchStats = Boolean(isAuthenticated && user?.isAdult);
   const { data: stats } = useQuery<UserStatsData>({
     queryKey: ['user', 'stats'],
     queryFn: async () => {
@@ -50,9 +52,10 @@ export function DashboardPage() {
       if (!json.success) throw new Error('Failed to load stats');
       return json.data;
     },
+    enabled: canFetchStats,
   });
 
-  const isGuest = Boolean(user?.username?.startsWith('guest_'));
+  const isGuestOrAnon = !user || user.username.startsWith('guest_');
   const resolvedDisplayName =
     (user?.displayName && user.displayName !== 'Stranger' ? user.displayName : undefined) ||
     savedLocalName ||
@@ -61,7 +64,7 @@ export function DashboardPage() {
     'Guest';
 
   const handleStartEdit = () => {
-    setNameDraft(resolvedDisplayName === 'Stranger' ? '' : resolvedDisplayName);
+    setNameDraft(resolvedDisplayName === 'Stranger' || resolvedDisplayName === 'Guest' ? '' : resolvedDisplayName);
     setNameError('');
     setEditingName(true);
   };
@@ -90,7 +93,9 @@ export function DashboardPage() {
         }
       }
       setSavedLocalName(valid);
-      await updateProfile({ displayName: valid });
+      if (isAuthenticated && user) {
+        await updateProfile({ displayName: valid });
+      }
       setEditingName(false);
       setNameSavedFlash(true);
       window.setTimeout(() => setNameSavedFlash(false), 2500);
@@ -129,8 +134,8 @@ export function DashboardPage() {
     },
     {
       label: 'Account Settings',
-      description: 'Privacy toggles & blocked users',
-      to: '/settings',
+      description: isAuthenticated ? 'Privacy toggles & blocked users' : 'Sign in with Mail ID to manage settings',
+      to: isAuthenticated ? '/settings' : '/login',
       icon: Settings,
     },
   ];
@@ -147,14 +152,25 @@ export function DashboardPage() {
                   <span className="inline-flex items-center gap-1">
                     <Crown className="w-3.5 h-3.5" /> RandomVibz Plus Member
                   </span>
-                ) : isGuest ? (
+                ) : user?.username?.startsWith('guest_') ? (
                   'Verified 18+ Guest Session'
+                ) : user ? (
+                  'Verified Mail Account'
                 ) : (
-                  'Standard Verified Account'
+                  'Guest Preview'
                 )}
               </GlassBadge>
 
-              <span className="text-xs font-medium text-ink-secondary">@{user?.username}</span>
+              <span className="text-xs font-medium text-ink-secondary">
+                {user ? `@${user.username}` : '@guest'}
+              </span>
+
+              {!isGuestOrAnon && user?.email && (
+                <span className="inline-flex items-center gap-1 text-xs text-ink-secondary">
+                  <Mail className="w-3.5 h-3.5 text-accent-500 dark:text-indigo-300" />
+                  <span>{user.email}</span>
+                </span>
+              )}
 
               <span
                 data-testid="dashboard-country-badge"
@@ -209,7 +225,7 @@ export function DashboardPage() {
             ) : (
               <div className="flex flex-wrap items-center gap-3">
                 <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink">
-                  {isGuest ? `Hi, ${resolvedDisplayName}` : `Welcome back, ${resolvedDisplayName}`}
+                  {isGuestOrAnon ? `Hi, ${resolvedDisplayName}` : `Welcome back, ${resolvedDisplayName}`}
                 </h1>
                 <button
                   type="button"
@@ -231,6 +247,18 @@ export function DashboardPage() {
             <p className="text-sm text-ink-secondary">
               Launch a live one-to-one video call, jump into real-time text chat, or customize how strangers see your name.
             </p>
+
+            {isGuestOrAnon && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <Link
+                  to="/login"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent-50 dark:bg-accent-500/20 border border-accent-200 dark:border-accent-400/30 text-xs font-semibold text-accent-700 dark:text-accent-200 hover:bg-accent-100 dark:hover:bg-accent-500/30 transition-colors"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>Sign in with Mail ID (Required for Plus Passes)</span>
+                </Link>
+              </div>
+            )}
 
             {isDevMode && (
               <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-ink-secondary">
@@ -324,8 +352,8 @@ export function DashboardPage() {
             </h2>
             <p className="text-xs text-ink-secondary leading-relaxed">
               {user?.isPremium
-                ? 'Manage renewal schedule, payment history, or verified Girls-Only matching filter settings.'
-                : 'Unlock a verified profile badge, enhanced video quality where supported, and verified Girls-Only matching preference.'}
+                ? 'Manage pass expiry, payment history, or verified Girls-Only matching filter settings.'
+                : 'Choose flexible 1-hour, 24-hour, 1-week, 1-month, or 1-year passes with UPI (PhonePe/GPay), Cards, or Stripe.'}
             </p>
           </div>
           <Link

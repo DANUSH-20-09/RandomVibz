@@ -6,13 +6,18 @@ import {
   OnboardingInput,
   UpdateProfileInput,
   GuestAuthInput,
+  EmailLoginInput,
+  EmailRegisterInput,
 } from '@randomvibz/shared';
+import { getSavedDisplayName } from '../utils/displayName';
 
 interface AuthContextType {
   user: UserProfile | null;
   isAuthenticated: boolean;
   isLoading: boolean;
   googleLogin: (credential: string) => Promise<UserProfile>;
+  emailLogin: (data: EmailLoginInput) => Promise<UserProfile>;
+  emailRegister: (data: EmailRegisterInput) => Promise<UserProfile>;
   startGuestSession: (data: GuestAuthInput) => Promise<{ user: UserProfile; wsToken?: string }>;
   completeOnboarding: (data: OnboardingInput) => Promise<UserProfile>;
   logout: () => Promise<void>;
@@ -21,8 +26,6 @@ interface AuthContextType {
   refreshUser: () => Promise<void>;
   updateProfile: (data: UpdateProfileInput) => Promise<UserProfile>;
 }
-
-import { getSavedDisplayName } from '../utils/displayName';
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
@@ -79,6 +82,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       fetchApi<ApiResponse<{ user: UserProfile }>>('/auth/google', {
         method: 'POST',
         body: JSON.stringify({ credential }),
+      }),
+    onSuccess: (res) => {
+      if (res.data?.user) {
+        queryClient.setQueryData(['auth', 'me'], res.data.user);
+      }
+    },
+  });
+
+  const emailLoginMutation = useMutation({
+    mutationFn: (payload: EmailLoginInput) =>
+      fetchApi<ApiResponse<{ user: UserProfile }>>('/auth/email/login', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (res) => {
+      if (res.data?.user) {
+        queryClient.setQueryData(['auth', 'me'], res.data.user);
+      }
+    },
+  });
+
+  const emailRegisterMutation = useMutation({
+    mutationFn: (payload: EmailRegisterInput) =>
+      fetchApi<ApiResponse<{ user: UserProfile }>>('/auth/email/register', {
+        method: 'POST',
+        body: JSON.stringify(payload),
       }),
     onSuccess: (res) => {
       if (res.data?.user) {
@@ -160,6 +189,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [googleLoginMutation]
   );
 
+  const emailLogin = useCallback(
+    async (data: EmailLoginInput) => {
+      const res = await emailLoginMutation.mutateAsync(data);
+      return res.data!.user;
+    },
+    [emailLoginMutation]
+  );
+
+  const emailRegister = useCallback(
+    async (data: EmailRegisterInput) => {
+      const savedName = data.displayName ?? getSavedDisplayName();
+      const res = await emailRegisterMutation.mutateAsync(
+        savedName ? { ...data, displayName: savedName } : data
+      );
+      return res.data!.user;
+    },
+    [emailRegisterMutation]
+  );
+
   const startGuestSession = useCallback(
     async (data: GuestAuthInput) => {
       const res = await guestSessionMutation.mutateAsync(data);
@@ -203,6 +251,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAuthenticated: Boolean(user),
         isLoading: isPending,
         googleLogin,
+        emailLogin,
+        emailRegister,
         startGuestSession,
         completeOnboarding,
         logout,

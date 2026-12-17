@@ -20,6 +20,8 @@ import { resolveGeoFromRequest } from '../services/geo.service.js';
 
 const CheckoutBodySchema = z.object({
   provider: z.enum(['STRIPE', 'RAZORPAY']).default('STRIPE'),
+  durationTier: z.enum(['1H', '24H', '1W', '1M', '1Y']).default('1M'),
+  paymentMethod: z.enum(['UPI', 'CARD', 'WALLET']).optional(),
 });
 
 const VerifyPaymentBodySchema = z.discriminatedUnion('provider', [
@@ -40,13 +42,14 @@ export async function registerMembershipRoutes(app: FastifyInstance) {
   app.get('/api/membership/plans', async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
     const plan = await getOrCreateMembershipConfig(app.prisma);
-    const geo = await resolveGeoFromRequest(request, plan.billingIntervalDays);
+    const geo = await resolveGeoFromRequest(request);
     return {
       success: true,
       data: {
         plan,
         geo,
         pricing: geo.pricing,
+        plansByDuration: geo.plansByDuration,
         gateways: getPaymentGatewayAvailability(),
       },
     };
@@ -72,7 +75,9 @@ export async function registerMembershipRoutes(app: FastifyInstance) {
         app.prisma,
         { id: userId, email: request.user!.email },
         request.body.provider as PaymentProvider,
-        geo.countryCode
+        geo.countryCode,
+        request.body.durationTier,
+        request.body.paymentMethod
       );
 
       return { success: true, data: checkout };
@@ -245,6 +250,7 @@ export async function registerMembershipRoutes(app: FastifyInstance) {
           where: { providerSessionId: paymentEntity.order_id },
         });
         if (tx) {
+          const txMeta = (tx.metadata ?? {}) as { durationMs?: number; durationLabel?: string };
           await activateMembershipFromVerifiedPayment(app.prisma, {
             userId: tx.userId,
             provider: PaymentProvider.RAZORPAY,
@@ -252,6 +258,8 @@ export async function registerMembershipRoutes(app: FastifyInstance) {
             providerPaymentId: paymentEntity.id,
             amountCents: paymentEntity.amount ?? tx.amountCents,
             currency: paymentEntity.currency ?? tx.currency,
+            durationMs: typeof txMeta.durationMs === 'number' ? txMeta.durationMs : undefined,
+            durationLabel: txMeta.durationLabel,
           });
         } else {
           // Safe unused reference fallback: check signature helper imported

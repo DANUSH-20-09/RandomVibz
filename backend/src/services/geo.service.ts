@@ -1,11 +1,74 @@
 // Random Vibz Backend - IP-Based Geolocation & Regional Pricing Service
 import type { FastifyRequest } from 'fastify';
-import type { GeoLocationInfo, GeoPricingInfo } from '@randomvibz/shared';
+import type {
+  GeoLocationInfo,
+  GeoPricingInfo,
+  MembershipDuration,
+} from '@randomvibz/shared';
 import { config } from '../config.js';
 import { logger } from '../utils/logger.js';
 
-export const INDIA_PRICE_PAISE = 20000; // ₹200 INR
-export const GLOBAL_PRICE_CENTS = 999; // $9.99 USD
+export const INDIA_PRICE_PAISE = 20000; // ₹200 INR (1 Month default)
+export const GLOBAL_PRICE_CENTS = 999; // $9.99 USD (1 Month default)
+
+export const DURATION_TIERS_META: Record<
+  MembershipDuration,
+  {
+    label: string;
+    durationMs: number;
+    billingIntervalDays: number;
+    inrPaise: number;
+    usdCents: number;
+    inrDisplay: string;
+    usdDisplay: string;
+  }
+> = {
+  '1H': {
+    label: '1 Hour',
+    durationMs: 60 * 60 * 1000,
+    billingIntervalDays: 1,
+    inrPaise: 2900,
+    usdCents: 199,
+    inrDisplay: '₹29',
+    usdDisplay: '$1.99',
+  },
+  '24H': {
+    label: '24 Hours',
+    durationMs: 24 * 60 * 60 * 1000,
+    billingIntervalDays: 1,
+    inrPaise: 7900,
+    usdCents: 399,
+    inrDisplay: '₹79',
+    usdDisplay: '$3.99',
+  },
+  '1W': {
+    label: '1 Week',
+    durationMs: 7 * 24 * 60 * 60 * 1000,
+    billingIntervalDays: 7,
+    inrPaise: 12900,
+    usdCents: 599,
+    inrDisplay: '₹129',
+    usdDisplay: '$5.99',
+  },
+  '1M': {
+    label: '1 Month',
+    durationMs: 30 * 24 * 60 * 60 * 1000,
+    billingIntervalDays: 30,
+    inrPaise: 20000,
+    usdCents: 999,
+    inrDisplay: '₹200',
+    usdDisplay: '$9.99',
+  },
+  '1Y': {
+    label: '1 Year',
+    durationMs: 365 * 24 * 60 * 60 * 1000,
+    billingIntervalDays: 365,
+    inrPaise: 149900,
+    usdCents: 5999,
+    inrDisplay: '₹1,499',
+    usdDisplay: '$59.99',
+  },
+};
 
 const COUNTRY_CURRENCY_MAP: Record<string, string> = {
   IN: 'INR',
@@ -102,45 +165,65 @@ export function getLocalCurrencyForCountry(countryCode: string): string {
 
 export function computeCheckoutPricingForCountry(
   countryCode: string,
-  billingIntervalDays = 30
+  durationTier: MembershipDuration = '1M'
 ): GeoPricingInfo {
   const upper = countryCode.toUpperCase();
   const isIndia = upper === 'IN';
   const countryName = getCountryName(upper);
+  const meta = DURATION_TIERS_META[durationTier] || DURATION_TIERS_META['1M'];
 
   if (isIndia) {
     return {
+      durationTier,
+      durationLabel: meta.label,
+      durationMs: meta.durationMs,
       currency: 'INR',
-      amountSmallestUnit: INDIA_PRICE_PAISE,
-      displayPrice: '₹200',
+      amountSmallestUnit: meta.inrPaise,
+      displayPrice: meta.inrDisplay,
       localCurrencyCode: 'INR',
-      billingIntervalDays,
+      billingIntervalDays: meta.billingIntervalDays,
       primaryProvider: 'RAZORPAY',
       tierLabel: 'INDIA PRICING',
     };
   }
 
   return {
+    durationTier,
+    durationLabel: meta.label,
+    durationMs: meta.durationMs,
     currency: 'USD',
-    amountSmallestUnit: GLOBAL_PRICE_CENTS,
-    displayPrice: '$9.99',
+    amountSmallestUnit: meta.usdCents,
+    displayPrice: meta.usdDisplay,
     localCurrencyCode: getLocalCurrencyForCountry(upper),
-    billingIntervalDays,
+    billingIntervalDays: meta.billingIntervalDays,
     primaryProvider: 'STRIPE',
     tierLabel: `GLOBAL PRICING • ${countryName.toUpperCase()}`,
   };
 }
 
+export function computeAllDurationsForCountry(
+  countryCode: string
+): Record<MembershipDuration, GeoPricingInfo> {
+  return {
+    '1H': computeCheckoutPricingForCountry(countryCode, '1H'),
+    '24H': computeCheckoutPricingForCountry(countryCode, '24H'),
+    '1W': computeCheckoutPricingForCountry(countryCode, '1W'),
+    '1M': computeCheckoutPricingForCountry(countryCode, '1M'),
+    '1Y': computeCheckoutPricingForCountry(countryCode, '1Y'),
+  };
+}
+
 export function buildGeoInfo(
   countryCode: string,
-  source: GeoLocationInfo['source'],
-  billingIntervalDays = 30
+  source: GeoLocationInfo['source']
 ): GeoLocationInfo {
   const upper = /^[A-Z]{2}$/.test(countryCode.toUpperCase())
     ? countryCode.toUpperCase()
     : 'US';
   const countryName = getCountryName(upper);
   const currency = getLocalCurrencyForCountry(upper);
+  const plansByDuration = computeAllDurationsForCountry(upper);
+
   return {
     countryCode: upper,
     countryName,
@@ -148,7 +231,8 @@ export function buildGeoInfo(
     currency,
     isIndia: upper === 'IN',
     source,
-    pricing: computeCheckoutPricingForCountry(upper, billingIntervalDays),
+    pricing: plansByDuration['1M'],
+    plansByDuration,
   };
 }
 
@@ -242,8 +326,7 @@ function readValidCountryHeader(val: string | string[] | undefined): string | nu
 }
 
 export async function resolveGeoFromRequest(
-  request: FastifyRequest,
-  billingIntervalDays = 30
+  request: FastifyRequest
 ): Promise<GeoLocationInfo> {
   const clientIp = extractClientIp(request);
   const query = (request.query ?? {}) as { country?: string; tz?: string };
@@ -258,7 +341,7 @@ export async function resolveGeoFromRequest(
         : undefined);
     const upperOverride = rawDevOverride?.trim().toUpperCase();
     if (upperOverride && upperOverride !== 'AUTO' && /^[A-Z]{2}$/.test(upperOverride)) {
-      return buildGeoInfo(upperOverride, 'query-dev', billingIntervalDays);
+      return buildGeoInfo(upperOverride, 'query-dev');
     }
   }
 
@@ -267,14 +350,14 @@ export async function resolveGeoFromRequest(
     readValidCountryHeader(request.headers['cf-ipcountry']) ||
     readValidCountryHeader(request.headers['x-vercel-ip-country']);
   if (headerCountry) {
-    return buildGeoInfo(headerCountry, 'header', billingIntervalDays);
+    return buildGeoInfo(headerCountry, 'header');
   }
 
   // 3. Public IP GeoIP lookup with cache + timeout fallback
   if (!isLoopbackOrPrivateIp(clientIp)) {
     const lookedUp = await lookupPublicIpCountry(clientIp);
     if (lookedUp) {
-      return buildGeoInfo(lookedUp, 'geoip', billingIntervalDays);
+      return buildGeoInfo(lookedUp, 'geoip');
     }
   }
 
@@ -283,8 +366,8 @@ export async function resolveGeoFromRequest(
     const tzHeader =
       typeof request.headers['x-timezone'] === 'string' ? request.headers['x-timezone'] : undefined;
     const countryCode = resolveCountryFromTimezone(query.tz || tzHeader);
-    return buildGeoInfo(countryCode, 'timezone-dev', billingIntervalDays);
+    return buildGeoInfo(countryCode, 'timezone-dev');
   }
 
-  return buildGeoInfo('US', 'fallback', billingIntervalDays);
+  return buildGeoInfo('US', 'fallback');
 }

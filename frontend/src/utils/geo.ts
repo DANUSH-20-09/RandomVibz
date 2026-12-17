@@ -1,6 +1,67 @@
-import type { GeoLocationInfo } from '@randomvibz/shared';
+import type { GeoLocationInfo, GeoPricingInfo, MembershipDuration } from '@randomvibz/shared';
 
 export const DEV_COUNTRY_STORAGE_KEY = 'randomvibz-dev-country';
+
+export const DURATION_ORDER: MembershipDuration[] = ['1H', '24H', '1W', '1M', '1Y'];
+
+const CLIENT_DURATION_META: Record<
+  MembershipDuration,
+  {
+    label: string;
+    durationMs: number;
+    billingIntervalDays: number;
+    inrPaise: number;
+    usdCents: number;
+    inrDisplay: string;
+    usdDisplay: string;
+  }
+> = {
+  '1H': {
+    label: '1 Hour',
+    durationMs: 3600_000,
+    billingIntervalDays: 1,
+    inrPaise: 2900,
+    usdCents: 199,
+    inrDisplay: '₹29',
+    usdDisplay: '$1.99',
+  },
+  '24H': {
+    label: '24 Hours',
+    durationMs: 86400_000,
+    billingIntervalDays: 1,
+    inrPaise: 7900,
+    usdCents: 399,
+    inrDisplay: '₹79',
+    usdDisplay: '$3.99',
+  },
+  '1W': {
+    label: '1 Week',
+    durationMs: 7 * 86400_000,
+    billingIntervalDays: 7,
+    inrPaise: 12900,
+    usdCents: 599,
+    inrDisplay: '₹129',
+    usdDisplay: '$5.99',
+  },
+  '1M': {
+    label: '1 Month',
+    durationMs: 30 * 86400_000,
+    billingIntervalDays: 30,
+    inrPaise: 20000,
+    usdCents: 999,
+    inrDisplay: '₹200',
+    usdDisplay: '$9.99',
+  },
+  '1Y': {
+    label: '1 Year',
+    durationMs: 365 * 86400_000,
+    billingIntervalDays: 365,
+    inrPaise: 149900,
+    usdCents: 5999,
+    inrDisplay: '₹1,499',
+    usdDisplay: '$59.99',
+  },
+};
 
 const APPROX_USD_FX: Record<string, number> = {
   USD: 1,
@@ -95,6 +156,44 @@ function guessForeignCurrency(code: string): string {
   return map[code] || 'USD';
 }
 
+function buildDurationOption(
+  code: string,
+  countryName: string,
+  tier: MembershipDuration
+): GeoPricingInfo {
+  const isIndia = code === 'IN';
+  const meta = CLIENT_DURATION_META[tier];
+  const localCurrencyCode = isIndia ? 'INR' : guessForeignCurrency(code);
+
+  if (isIndia) {
+    return {
+      durationTier: tier,
+      durationLabel: meta.label,
+      durationMs: meta.durationMs,
+      currency: 'INR',
+      amountSmallestUnit: meta.inrPaise,
+      displayPrice: meta.inrDisplay,
+      localCurrencyCode: 'INR',
+      billingIntervalDays: meta.billingIntervalDays,
+      primaryProvider: 'RAZORPAY',
+      tierLabel: 'INDIA PRICING',
+    };
+  }
+
+  return {
+    durationTier: tier,
+    durationLabel: meta.label,
+    durationMs: meta.durationMs,
+    currency: 'USD',
+    amountSmallestUnit: meta.usdCents,
+    displayPrice: meta.usdDisplay,
+    localCurrencyCode,
+    billingIntervalDays: meta.billingIntervalDays,
+    primaryProvider: 'STRIPE',
+    tierLabel: `GLOBAL PRICING • ${countryName.toUpperCase()}`,
+  };
+}
+
 export function buildClientFallbackGeo(countryCodeOverride?: string | null): GeoLocationInfo {
   const tz = getBrowserTimezone();
   const tzIndia = tz === 'Asia/Kolkata' || tz === 'Asia/Calcutta';
@@ -116,6 +215,13 @@ export function buildClientFallbackGeo(countryCodeOverride?: string | null): Geo
   }
 
   const localCurrencyCode = isIndia ? 'INR' : guessForeignCurrency(code);
+  const plansByDuration: Record<MembershipDuration, GeoPricingInfo> = {
+    '1H': buildDurationOption(code, countryName, '1H'),
+    '24H': buildDurationOption(code, countryName, '24H'),
+    '1W': buildDurationOption(code, countryName, '1W'),
+    '1M': buildDurationOption(code, countryName, '1M'),
+    '1Y': buildDurationOption(code, countryName, '1Y'),
+  };
 
   return {
     countryCode: code,
@@ -124,24 +230,7 @@ export function buildClientFallbackGeo(countryCodeOverride?: string | null): Geo
     currency: localCurrencyCode,
     isIndia,
     source: countryCodeOverride ? 'query-dev' : 'fallback',
-    pricing: isIndia
-      ? {
-          currency: 'INR',
-          amountSmallestUnit: 20000,
-          displayPrice: '₹200',
-          localCurrencyCode: 'INR',
-          billingIntervalDays: 30,
-          primaryProvider: 'RAZORPAY',
-          tierLabel: 'INDIA PRICING',
-        }
-      : {
-          currency: 'USD',
-          amountSmallestUnit: 999,
-          displayPrice: '$9.99',
-          localCurrencyCode,
-          billingIntervalDays: 30,
-          primaryProvider: 'STRIPE',
-          tierLabel: `GLOBAL PRICING • ${countryName.toUpperCase()}`,
-        },
+    pricing: plansByDuration['1M'],
+    plansByDuration,
   };
 }

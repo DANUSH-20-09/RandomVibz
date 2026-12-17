@@ -70,6 +70,16 @@ export const GenderOption = {
 
 export type GenderOption = typeof GenderOption[keyof typeof GenderOption];
 
+export const MembershipDuration = {
+  ONE_HOUR: '1H',
+  TWENTY_FOUR_HOURS: '24H',
+  ONE_WEEK: '1W',
+  ONE_MONTH: '1M',
+  ONE_YEAR: '1Y',
+} as const;
+
+export type MembershipDuration = typeof MembershipDuration[keyof typeof MembershipDuration];
+
 export const MembershipStatus = {
   ACTIVE: 'ACTIVE',
   CANCELED: 'CANCELED',
@@ -157,6 +167,28 @@ export const LoginSchema = z.object({
   password: z.string().min(1),
 });
 
+export const EmailRegisterSchema = z.object({
+  email: z.string().email().max(255),
+  password: z.string().min(8).max(128),
+  displayName: z
+    .string()
+    .trim()
+    .min(2)
+    .max(24)
+    .regex(/^[a-zA-Z0-9 _]+$/)
+    .optional(),
+  confirmAdult: z.literal(true, {
+    errorMap: () => ({ message: 'You must confirm you are 18 or older' }),
+  }),
+  country: z.string().length(2).optional(),
+  language: z.string().min(2).max(5).default('en'),
+});
+
+export const EmailLoginSchema = z.object({
+  email: z.string().email().max(255),
+  password: z.string().min(1).max(128),
+});
+
 export const GoogleAuthSchema = z.object({
   credential: z.string(), // Google ID token
 });
@@ -242,6 +274,8 @@ export const BlockUserSchema = z.object({
 // Type exports from schemas
 export type RegisterInput = z.infer<typeof RegisterSchema>;
 export type LoginInput = z.infer<typeof LoginSchema>;
+export type EmailRegisterInput = z.infer<typeof EmailRegisterSchema>;
+export type EmailLoginInput = z.infer<typeof EmailLoginSchema>;
 export type GoogleAuthInput = z.infer<typeof GoogleAuthSchema>;
 export type UpdateProfileInput = z.infer<typeof UpdateProfileSchema>;
 export type MatchPreferences = z.infer<typeof MatchPreferencesSchema>;
@@ -481,6 +515,9 @@ export interface TextMessage {
 }
 
 export interface GeoPricingInfo {
+  durationTier: MembershipDuration;
+  durationLabel: string;
+  durationMs: number;
   currency: 'INR' | 'USD';
   amountSmallestUnit: number;
   displayPrice: string;
@@ -498,4 +535,5 @@ export interface GeoLocationInfo {
   isIndia: boolean;
   source: 'header' | 'geoip' | 'timezone-dev' | 'query-dev' | 'fallback';
   pricing: GeoPricingInfo;
+  plansByDuration: Record<MembershipDuration, GeoPricingInfo>;
 }

@@ -2,9 +2,14 @@ import crypto from 'crypto';
 import { describe, it, expect } from 'vitest';
 import { isAtLeast18 } from '../../utils/age.js';
 import { verifyRazorpaySignature } from '../payment.service.js';
-import { computeCheckoutPricingForCountry, resolveGeoFromRequest } from '../geo.service.js';
+import {
+  computeCheckoutPricingForCountry,
+  computeAllDurationsForCountry,
+  resolveGeoFromRequest,
+} from '../geo.service.js';
+import { hashPassword, verifyPassword } from '../password.js';
 
-describe('Age Verification & Payment Signature Verification', () => {
+describe('Age Verification, Auth Hashing & IP Pricing Verification', () => {
   it('enforces exact 18+ birthday boundary in UTC', () => {
     const ref = new Date('2026-12-17T00:00:00.000Z');
     expect(isAtLeast18(new Date('2008-12-17T00:00:00.000Z'), ref)).toBe(true);
@@ -26,20 +31,36 @@ describe('Age Verification & Payment Signature Verification', () => {
     expect(verifyRazorpaySignature(orderId, 'tampered_pay', validSig, secret)).toBe(false);
   });
 
-  it('locks membership pricing server-side by IP country (IN -> ₹200 INR, foreign -> $9.99 USD)', () => {
-    const inPricing = computeCheckoutPricingForCountry('IN', 30);
-    expect(inPricing.currency).toBe('INR');
-    expect(inPricing.amountSmallestUnit).toBe(20000);
-    expect(inPricing.displayPrice).toBe('₹200');
-    expect(inPricing.primaryProvider).toBe('RAZORPAY');
+  it('hashes and verifies email account passwords with salted scrypt', async () => {
+    const hashed = await hashPassword('RandomVibz!2026');
+    expect(hashed.startsWith('scrypt$')).toBe(true);
+    expect(await verifyPassword('RandomVibz!2026', hashed)).toBe(true);
+    expect(await verifyPassword('WrongPassword', hashed)).toBe(false);
+  });
 
-    const usPricing = computeCheckoutPricingForCountry('US', 30);
-    expect(usPricing.currency).toBe('USD');
-    expect(usPricing.amountSmallestUnit).toBe(999);
-    expect(usPricing.displayPrice).toBe('$9.99');
-    expect(usPricing.primaryProvider).toBe('STRIPE');
+  it('locks membership pricing server-side by IP country & pass duration (1H/24H/1W/1M/1Y)', () => {
+    const in1M = computeCheckoutPricingForCountry('IN', '1M');
+    expect(in1M.currency).toBe('INR');
+    expect(in1M.amountSmallestUnit).toBe(20000);
+    expect(in1M.displayPrice).toBe('₹200');
+    expect(in1M.primaryProvider).toBe('RAZORPAY');
 
-    const ukPricing = computeCheckoutPricingForCountry('GB', 30);
+    const inDurations = computeAllDurationsForCountry('IN');
+    expect(inDurations['1H'].amountSmallestUnit).toBe(2900);
+    expect(inDurations['24H'].amountSmallestUnit).toBe(7900);
+    expect(inDurations['1W'].amountSmallestUnit).toBe(12900);
+    expect(inDurations['1M'].amountSmallestUnit).toBe(20000);
+    expect(inDurations['1Y'].amountSmallestUnit).toBe(149900);
+
+    const usDurations = computeAllDurationsForCountry('US');
+    expect(usDurations['1H'].amountSmallestUnit).toBe(199);
+    expect(usDurations['24H'].amountSmallestUnit).toBe(399);
+    expect(usDurations['1W'].amountSmallestUnit).toBe(599);
+    expect(usDurations['1M'].amountSmallestUnit).toBe(999);
+    expect(usDurations['1Y'].amountSmallestUnit).toBe(5999);
+    expect(usDurations['1M'].primaryProvider).toBe('STRIPE');
+
+    const ukPricing = computeCheckoutPricingForCountry('GB', '1M');
     expect(ukPricing.currency).toBe('USD');
     expect(ukPricing.amountSmallestUnit).toBe(999);
     expect(ukPricing.localCurrencyCode).toBe('GBP');
