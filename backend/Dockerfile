@@ -16,9 +16,11 @@ RUN apk add --no-cache dumb-init
 # ============================================
 FROM base AS deps
 
-# Copy package files
+# Copy workspace package manifests from monorepo root
 COPY package.json package-lock.json* ./
-COPY ../shared/package.json ../shared/package.json
+COPY backend/package.json ./backend/package.json
+COPY shared/package.json ./shared/package.json
+COPY frontend/package.json ./frontend/package.json
 
 # Install dependencies
 RUN npm ci --workspace=backend --workspace=shared --ignore-scripts
@@ -32,17 +34,18 @@ WORKDIR /app
 
 # Copy dependencies from deps stage
 COPY --from=deps /app/node_modules ./node_modules
-COPY --from=deps /app/shared/node_modules ./shared/node_modules
 
 # Copy source code
+COPY package.json ./
 COPY backend/ ./backend/
 COPY shared/ ./shared/
 
-# Generate Prisma client
+# Build shared workspace first
+RUN npm run build --workspace=shared
+
+# Generate Prisma client & build backend TypeScript
 WORKDIR /app/backend
 RUN npx prisma generate
-
-# Build TypeScript
 RUN npm run build
 
 # ============================================
@@ -56,16 +59,16 @@ WORKDIR /app
 RUN addgroup -g 1001 -S nodejs && \
     adduser -S nodejs -u 1001
 
-# Copy built application
-COPY --from=builder --chown=nodejs:nodejs /app/backend/dist ./dist
-COPY --from=builder --chown=nodejs:nodejs /app/backend/node_modules ./node_modules
-COPY --from=builder --chown=nodejs:nodejs /app/backend/package.json ./package.json
-COPY --from=builder --chown=nodejs:nodejs /app/backend/prisma ./prisma
-
-# Copy shared package
+# Copy workspace runtime files preserving hoisted node_modules + @randomvibz/shared link
+COPY --from=builder --chown=nodejs:nodejs /app/package.json ./package.json
+COPY --from=builder --chown=nodejs:nodejs /app/node_modules ./node_modules
 COPY --from=builder --chown=nodejs:nodejs /app/shared/dist ./shared/dist
 COPY --from=builder --chown=nodejs:nodejs /app/shared/package.json ./shared/package.json
+COPY --from=builder --chown=nodejs:nodejs /app/backend/dist ./backend/dist
+COPY --from=builder --chown=nodejs:nodejs /app/backend/package.json ./backend/package.json
+COPY --from=builder --chown=nodejs:nodejs /app/backend/prisma ./backend/prisma
 
+WORKDIR /app/backend
 USER nodejs
 
 # Expose port

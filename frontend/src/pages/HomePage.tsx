@@ -1,279 +1,438 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import {
+  Video,
+  MessageSquare,
+  ShieldCheck,
+  Sparkles,
+  RefreshCw,
+  Globe,
+  Check,
+  ChevronDown,
+  Lock,
+  ArrowRight,
+  UserCheck,
+} from 'lucide-react';
+import { useAuth } from '../hooks/useAuth';
+import {
+  GlassCard,
+  GlassBadge,
+  LazyAmbientGlassScene,
+  PageTransition,
+} from '../components/ui';
+
+const HOW_IT_WORKS = [
+  {
+    step: '01',
+    title: 'Continue with Google',
+    description:
+      'Sign in securely with Google and complete a quick one-time 18+ age check to enter the community.',
+    icon: UserCheck,
+  },
+  {
+    step: '02',
+    title: 'Pick Video or Text',
+    description:
+      'Choose random one-to-one video calls or real-time text chat. Video and text queues stay strictly separate.',
+    icon: Video,
+  },
+  {
+    step: '03',
+    title: 'Connect & Skip Anytime',
+    description:
+      'Talk one-to-one across the globe, press Next anytime to meet someone new, or Block & Report with one tap.',
+    icon: RefreshCw,
+  },
+];
+
+const PLATFORM_FEATURES = [
+  {
+    title: 'One-to-One Video Calls',
+    description:
+      'Direct WebRTC audio and video streams backed by TURN relay infrastructure for cross-network reliability.',
+    icon: Video,
+  },
+  {
+    title: 'Isolated Real-Time Text',
+    description:
+      'Instant messaging with clear timestamps, delivery state, and clean conversation resets between matches.',
+    icon: MessageSquare,
+  },
+  {
+    title: 'Smart Global Queue',
+    description:
+      'Strict mode isolation prevents duplicates, blocks self-matching, and avoids repeating recent partners when alternatives exist.',
+    icon: Globe,
+  },
+  {
+    title: 'Built-In User Safety',
+    description:
+      'No screen sharing, no file attachments, zero call recording, and instant block or report actions from any session.',
+    icon: ShieldCheck,
+  },
+];
+
+const FAQS = [
+  {
+    q: 'How do I create a RandomVibz account?',
+    a: 'Use Continue with Google to sign in without managing extra passwords, then confirm you are 18 or older to activate chatting.',
+  },
+  {
+    q: 'Are video and text chat matching queues separate?',
+    a: 'Yes. Video Chat users are matched exclusively with other Video Chat users, and Text Chat users are matched exclusively with Text Chat users.',
+  },
+  {
+    q: 'What happens when I click Next?',
+    a: 'Your active call or chat ends immediately, peer connections and local/remote streams disconnect cleanly, and you re-enter the queue for a fresh match.',
+  },
+  {
+    q: 'Does RandomVibz support screen sharing or file transfers?',
+    a: 'No. Screen sharing, file transfers, and website screenshot tools are permanently excluded to protect user safety and privacy.',
+  },
+  {
+    q: 'Is my video call recorded or stored?',
+    a: 'No. RandomVibz never records or stores your live camera or microphone audio/video streams.',
+  },
+];
 
 export function HomePage() {
-  const features = [
-    {
-      icon: 'chat',
-      title: 'Random Text Chat',
-      description: 'Connect instantly with people worldwide through anonymous text messaging. No profiles, no pressure.',
-    },
-    {
-      icon: 'video',
-      title: 'Random Video Chat',
-      description: 'Face-to-face conversations with real people. Camera and microphone controls at your fingertips.',
-    },
-    {
-      icon: 'globe',
-      title: 'Global Community',
-      description: 'Meet people from different countries and cultures. Filter by country and language preferences.',
-    },
-    {
-      icon: 'shield',
-      title: 'Safety First',
-      description: 'Built-in reporting, blocking, and moderation tools. 18+ verification and community guidelines.',
-    },
-  ];
+  const { isAuthenticated } = useAuth();
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [previewMode, setPreviewMode] = useState<'video' | 'text'>('video');
 
-  const steps = [
-    { number: '01', title: 'Create Account', description: 'Sign up with email or Google. Verify you\'re 18+.' },
-    { number: '02', title: 'Set Preferences', description: 'Choose your country and language preferences.' },
-    { number: '03', title: 'Start Chatting', description: 'Click \"Start Chat\" and get matched instantly.' },
-    { number: '04', title: 'Stay Safe', description: 'Use Next, Report, or Block anytime during chats.' },
-  ];
+  const startHref = isAuthenticated ? '/match' : '/signup';
 
   return (
-    <div className="min-h-screen bg-dark-500">
-      {/* Hero Section */}
-      <section className="relative min-h-[90vh] flex items-center justify-center overflow-hidden">
-        {/* Background glow effects */}
-        <div className="absolute inset-0" aria-hidden="true">
-          <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-primary-500/10 rounded-full blur-3xl animate-float" />
-          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-pink-500/10 rounded-full blur-3xl animate-float animate-delay-100" />
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-72 h-72 bg-primary-500/5 rounded-full blur-3xl animate-pulse-neon" />
-        </div>
+    <PageTransition className="space-y-20 pb-8">
+      {/* HERO SECTION */}
+      <section className="relative overflow-hidden rounded-4xl glass-strong px-6 py-14 sm:px-10 sm:py-20 lg:px-14">
+        <LazyAmbientGlassScene variant="hero" />
 
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 text-center">
-          {/* Badge */}
-          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-primary-500/10 border border-primary-500/20 text-primary-400 text-sm font-medium mb-8 animate-fade-in">
-            <span className="w-2 h-2 bg-primary-400 rounded-full animate-pulse" />
-            <span>Now accepting beta users</span>
-          </div>
+        <div className="relative z-10 grid lg:grid-cols-12 gap-10 items-center">
+          <div className="lg:col-span-7 space-y-6">
+            <GlassBadge tone="cream" dot pulseDot>
+              18+ Global Random Communication · randomvibz.com
+            </GlassBadge>
 
-          {/* Main Headline */}
-          <h1 className="font-display text-5xl sm:text-6xl lg:text-7xl font-bold leading-tight mb-6 animate-slide-up">
-            <span className="bg-gradient-to-r from-white to-dark-100 bg-clip-text text-transparent">
-              Meet New People
-            </span>
-            <br />
-            <span className="bg-gradient-to-r from-primary-400 to-pink-400 bg-clip-text text-transparent">
-              Instantly
-            </span>
-          </h1>
+            <h1 className="font-display text-4xl sm:text-5xl lg:text-[3.35rem] font-extrabold leading-[1.08] text-ink text-balance">
+              Meet Someone New. Anywhere. Anytime.
+            </h1>
 
-          {/* Subheadline */}
-          <p className="text-lg sm:text-xl text-dark-100 max-w-3xl mx-auto mb-10 animate-slide-up stagger-1">
-            Random Vibz connects you with strangers worldwide for anonymous
-            <span className="font-medium text-white"> text </span> and
-            <span className="font-medium text-white"> video </span> chats.
-            No swiping, no matching algorithms — just pure randomness.
-          </p>
-
-          {/* CTA Buttons */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-4 animate-slide-up stagger-2">
-            <Link
-              to="/signup"
-              className="btn-primary text-lg px-8 py-4 w-full sm:w-auto"
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
-              </svg>
-              Start Chatting Free
-            </Link>
-            <Link
-              to="/explore"
-              className="btn-neon text-lg px-8 py-4 w-full sm:w-auto"
-            >
-              See How It Works
-            </Link>
-          </div>
-
-          {/* Trust indicators */}
-          <div className="mt-16 flex flex-wrap items-center justify-center gap-8 text-dark-100 text-sm animate-fade-in stagger-3">
-            <div className="flex items-center gap-2">
-              <svg className="w-5 h-5 text-green-400" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
-                <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-              </svg>
-              <span>18+ Only</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <svg className="w-5 h-5 text-blue-400" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
-                <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-              </svg>
-              <span>Anonymous</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <svg className="w-5 h-5 text-purple-400" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
-                <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-              </svg>
-              <span>Encrypted</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Scroll indicator */}
-        <div className="absolute bottom-8 left-1/2 -translate-x-1/2 animate-bounce" aria-hidden="true">
-          <svg className="w-6 h-6 text-dark-100" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 14l-7 7m0 0l-7-7m7 7V3" />
-          </svg>
-        </div>
-      </section>
-
-      {/* Features Section */}
-      <section className="py-20 bg-dark-400/30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-16">
-            <h2 className="font-display text-3xl sm:text-4xl font-bold mb-4">
-              <span className="text-gradient">Everything you need</span> for random connections
-            </h2>
-            <p className="text-dark-100 text-lg max-w-2xl mx-auto">
-              Built for genuine human connections with safety and privacy at the core.
+            <p className="text-base sm:text-lg text-ink-secondary max-w-2xl leading-relaxed">
+              Discover new people around the world through random one-to-one video conversations and instant text chat.
             </p>
+
+            <div className="flex flex-wrap items-center gap-3.5 pt-2">
+              <Link to={startHref} className="btn-primary px-7 py-3.5 text-base">
+                <span>Start Chatting</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </Link>
+              <Link to="/membership" className="btn-secondary px-7 py-3.5 text-base">
+                <Sparkles className="w-4 h-4 text-accent-600" aria-hidden="true" />
+                <span>Explore Premium</span>
+              </Link>
+              {!isAuthenticated && (
+                <Link to="/login" className="btn-ghost px-4 py-3 text-sm font-medium text-ink">
+                  Join Now →
+                </Link>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 pt-3 text-xs text-ink-secondary">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-accent-600" />
+                Google Sign-In Only
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Lock className="w-4 h-4 text-accent-600" />
+                No Screen or File Sharing
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Globe className="w-4 h-4 text-accent-600" />
+                Cross-Device Responsive Web
+              </span>
+            </div>
           </div>
 
-          <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
-            {features.map((feature, index) => (
-              <div
-                key={feature.title}
-                className="card-hover p-6 group"
-                style={{ animationDelay: `${index * 100}ms` }}
-              >
-                <div className="w-14 h-14 rounded-xl bg-gradient-to-br from-primary-500/20 to-pink-500/20 flex items-center justify-center mb-4 group-hover:scale-110 transition-transform duration-300">
-                  {feature.icon === 'chat' && (
-                    <svg className="w-7 h-7 text-primary-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-                    </svg>
-                  )}
-                  {feature.icon === 'video' && (
-                    <svg className="w-7 h-7 text-pink-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                    </svg>
-                  )}
-                  {feature.icon === 'globe' && (
-                    <svg className="w-7 h-7 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
-                    </svg>
-                  )}
-                  {feature.icon === 'shield' && (
-                    <svg className="w-7 h-7 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                    </svg>
-                  )}
+          {/* Interactive 3D Glass Preview Card (No fake metrics) */}
+          <div className="lg:col-span-5">
+            <GlassCard variant="elevated" interactive padding="md" className="space-y-5">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
+                  Select Mode
+                </span>
+                <div className="inline-flex rounded-2xl bg-cement-50 p-1 border border-border">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode('video')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all ${
+                      previewMode === 'video'
+                        ? 'bg-white text-ink shadow-sm'
+                        : 'text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    Video
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode('text')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all ${
+                      previewMode === 'text'
+                        ? 'bg-white text-ink shadow-sm'
+                        : 'text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    Text
+                  </button>
                 </div>
-                <h3 className="font-display text-xl font-semibold mb-2">{feature.title}</h3>
-                <p className="text-dark-100 leading-relaxed">{feature.description}</p>
               </div>
-            ))}
-          </div>
-        </div>
-      </section>
 
-      {/* How It Works Section */}
-      <section className="py-20 bg-dark-500">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-16">
-            <h2 className="font-display text-3xl sm:text-4xl font-bold mb-4">
-              Get started in <span className="text-gradient">4 simple steps</span>
-            </h2>
-          </div>
-
-          <div className="grid md:grid-cols-4 gap-8">
-            {steps.map((step, index) => (
-              <div key={step.number} className="relative text-center">
-                {/* Connecting line */}
-                {index < steps.length - 1 && (
-                  <div className="hidden md:block absolute top-8 left-1/2 w-full h-0.5 bg-gradient-to-r from-primary-500/30 to-transparent z-0" />
-                )}
-                <div className="relative z-10">
-                  <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-primary-500/20 to-pink-500/20 flex items-center justify-center font-display font-bold text-2xl text-primary-400">
-                    {step.number}
+              <div className="rounded-2xl bg-cream/90 border border-border p-5 space-y-4">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-12 h-12 rounded-2xl bg-white border border-border shadow-glass-sm flex items-center justify-center">
+                    {previewMode === 'video' ? (
+                      <Video className="w-6 h-6 text-accent-600" />
+                    ) : (
+                      <MessageSquare className="w-6 h-6 text-accent-600" />
+                    )}
                   </div>
-                  <h3 className="font-display text-lg font-semibold mb-2">{step.title}</h3>
-                  <p className="text-dark-100 text-sm">{step.description}</p>
+                  <div>
+                    <p className="font-display font-semibold text-ink">
+                      {previewMode === 'video' ? 'Random 1:1 Video Calling' : 'Random 1:1 Text Chat'}
+                    </p>
+                    <p className="text-xs text-ink-secondary">
+                      {previewMode === 'video'
+                        ? 'Camera preview, mute/camera toggles, Next & End controls'
+                        : 'Isolated conversation room with timestamps & Next'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl bg-white/90 border border-border py-2.5 px-2">
+                    <p className="text-[11px] text-ink-secondary">Mode Queue</p>
+                    <p className="text-xs font-semibold text-ink mt-0.5">
+                      {previewMode === 'video' ? 'Video Only' : 'Text Only'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white/90 border border-border py-2.5 px-2">
+                    <p className="text-[11px] text-ink-secondary">Skip Control</p>
+                    <p className="text-xs font-semibold text-ink mt-0.5">Instant Next</p>
+                  </div>
+                  <div className="rounded-xl bg-white/90 border border-border py-2.5 px-2">
+                    <p className="text-[11px] text-ink-secondary">Safety</p>
+                    <p className="text-xs font-semibold text-ink mt-0.5">Block & Report</p>
+                  </div>
                 </div>
               </div>
-            ))}
-          </div>
-        </div>
-      </section>
 
-      {/* Video Chat Preview */}
-      <section className="py-20 bg-dark-400/30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="card-neon p-8 md:p-12 rounded-3xl">
-            <div className="grid lg:grid-cols-2 gap-12 items-center">
-              <div>
-                <h2 className="font-display text-3xl sm:text-4xl font-bold mb-6">
-                  <span className="text-gradient">Face-to-face</span> conversations
-                </h2>
-                <p className="text-dark-100 text-lg mb-8 leading-relaxed">
-                  Experience real-time video calls with strangers worldwide. Our WebRTC implementation
-                  ensures low-latency, high-quality video with automatic fallback for poor connections.
+              <div className="flex items-center justify-between pt-1">
+                <p className="text-xs text-ink-secondary">
+                  Real one-to-one connections — never simulated.
                 </p>
-                <ul className="space-y-4">
-                  {[
-                    'HD video with adaptive quality',
-                    'Camera & microphone toggle',
-                    'Text chat during video calls',
-                    'Instant "Next" to skip',
-                    'Report & block controls',
-                    'Connection status indicator',
-                  ].map((item) => (
-                    <li key={item} className="flex items-center gap-3 text-dark-100">
-                      <svg className="w-5 h-5 text-green-400 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
-                        <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
-                      </svg>
-                      {item}
-                    </li>
-                  ))}
-                </ul>
+                <Link
+                  to={isAuthenticated ? (previewMode === 'video' ? '/chat/video' : '/chat/text') : '/signup'}
+                  className="text-xs font-semibold text-accent-700 hover:text-accent-600 whitespace-nowrap"
+                >
+                  Open Mode →
+                </Link>
               </div>
-              <div className="relative">
-                <div className="aspect-video bg-black rounded-2xl overflow-hidden border border-primary-500/20 shadow-neon-purple">
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <div className="text-center p-8">
-                      <svg className="w-24 h-24 mx-auto mb-4 text-primary-500/50" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                      </svg>
-                      <p className="text-dark-100 text-lg">Video Call Preview</p>
-                      <p className="text-dark-100 text-sm mt-1">Your camera feed appears here</p>
-                    </div>
-                  </div>
-                  {/* Fake video elements for visual */}
-                  <div className="absolute bottom-4 right-4 flex gap-2">
-                    <div className="w-20 h-20 rounded-lg bg-dark-300/50 border border-dark-200 flex items-center justify-center">
-                      <svg className="w-8 h-8 text-dark-100" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
-                      </svg>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
+            </GlassCard>
           </div>
         </div>
       </section>
 
-      {/* CTA Section */}
-      <section className="py-20 bg-dark-500">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-          <div className="card-neon p-8 md:p-16 rounded-3xl">
-            <h2 className="font-display text-3xl sm:text-4xl font-bold mb-4">
-              Ready to meet someone new?
-            </h2>
-            <p className="text-dark-100 text-lg mb-8 max-w-2xl mx-auto">
-              Join thousands of people making random connections every day.
-              Free, anonymous, and always exciting.
-            </p>
-            <Link to="/signup" className="btn-primary text-lg px-10 py-4">
-              Start Your First Chat
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
-              </svg>
-            </Link>
-          </div>
+      {/* HOW IT WORKS */}
+      <section className="space-y-8">
+        <div className="max-w-2xl space-y-2">
+          <GlassBadge tone="neutral">Simple Architecture</GlassBadge>
+          <h2 className="font-display text-3xl sm:text-4xl font-bold text-ink">
+            How RandomVibz works
+          </h2>
+          <p className="text-ink-secondary">
+            Move seamlessly from sign-in to real conversation without unnecessary friction.
+          </p>
+        </div>
+
+        <div className="grid md:grid-cols-3 gap-6">
+          {HOW_IT_WORKS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <GlassCard key={item.step} variant="cream" interactive padding="lg" className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="w-11 h-11 rounded-2xl bg-white border border-border shadow-glass-sm flex items-center justify-center">
+                    <Icon className="w-5 h-5 text-accent-600" aria-hidden="true" />
+                  </span>
+                  <span className="font-display text-sm font-semibold text-ink-secondary">
+                    {item.step}
+                  </span>
+                </div>
+                <h3 className="font-display text-xl font-semibold text-ink">{item.title}</h3>
+                <p className="text-sm text-ink-secondary leading-relaxed">{item.description}</p>
+              </GlassCard>
+            );
+          })}
         </div>
       </section>
-    </div>
+
+      {/* FEATURES */}
+      <section className="space-y-8">
+        <div className="max-w-2xl space-y-2">
+          <GlassBadge tone="accent">Core Platform</GlassBadge>
+          <h2 className="font-display text-3xl sm:text-4xl font-bold text-ink">
+            Built for live reliability across devices
+          </h2>
+        </div>
+
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {PLATFORM_FEATURES.map((feat) => {
+            const Icon = feat.icon;
+            return (
+              <GlassCard key={feat.title} variant="default" interactive padding="md" className="space-y-3">
+                <div className="w-10 h-10 rounded-2xl bg-accent-50 border border-accent-200/70 flex items-center justify-center">
+                  <Icon className="w-5 h-5 text-accent-600" aria-hidden="true" />
+                </div>
+                <h3 className="font-display text-lg font-semibold text-ink">{feat.title}</h3>
+                <p className="text-sm text-ink-secondary leading-relaxed">{feat.description}</p>
+              </GlassCard>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* PREMIUM MEMBERSHIP & SAFETY SECTION */}
+      <section className="grid lg:grid-cols-2 gap-6 items-stretch">
+        <GlassCard variant="cream" padding="lg" className="flex flex-col justify-between space-y-6">
+          <div className="space-y-4">
+            <GlassBadge tone="accent">
+              <Sparkles className="w-3.5 h-3.5" />
+              Single Simple Plan
+            </GlassBadge>
+            <h2 className="font-display text-3xl font-bold text-ink">
+              RandomVibz Plus Membership
+            </h2>
+            <p className="text-sm text-ink-secondary leading-relaxed">
+              Core random video and text matching stays accessible to everyone. Upgrade with one clear membership for enhanced controls and profile polish.
+            </p>
+            <ul className="space-y-2.5 text-sm text-ink pt-1">
+              {[
+                'Premium profile badge & elevated white-glass card appearance',
+                'Enhanced video quality where device & bandwidth support it',
+                'Verified Girls-Only matching filter (with eligibility & consent safeguards)',
+                'Secure backend-verified billing with instant cancel & renewal controls',
+              ].map((benefit) => (
+                <li key={benefit} className="flex items-start gap-2.5">
+                  <span className="mt-0.5 w-5 h-5 rounded-full bg-accent-100 text-accent-700 flex items-center justify-center shrink-0">
+                    <Check className="w-3 h-3" />
+                  </span>
+                  <span>{benefit}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="pt-2">
+            <Link to="/membership" className="btn-primary px-6 py-3 text-sm">
+              Explore Membership
+            </Link>
+          </div>
+        </GlassCard>
+
+        <GlassCard variant="elevated" padding="lg" className="flex flex-col justify-between space-y-6">
+          <div className="space-y-4">
+            <GlassBadge tone="success" dot>
+              Safety & Privacy First
+            </GlassBadge>
+            <h2 className="font-display text-3xl font-bold text-ink">
+              Your comfort stays in your hands
+            </h2>
+            <p className="text-sm text-ink-secondary leading-relaxed">
+              Every session gives you immediate Exit, Next, Mute, Camera Off, Block, and Report controls. Accounts require Google verification and strict 18+ confirmation.
+            </p>
+            <div className="grid sm:grid-cols-2 gap-3 pt-1">
+              <div className="rounded-2xl bg-surface-secondary border border-border p-4">
+                <p className="font-semibold text-sm text-ink">Instant Block Protection</p>
+                <p className="text-xs text-ink-secondary mt-1">
+                  Blocking immediately terminates the active call or chat and prevents future rematches in both directions.
+                </p>
+              </div>
+              <div className="rounded-2xl bg-surface-secondary border border-border p-4">
+                <p className="font-semibold text-sm text-ink">Zero File & Screen Risks</p>
+                <p className="text-xs text-ink-secondary mt-1">
+                  No unknown file downloads, chat attachments, or browser screen-sharing surfaces exist anywhere in RandomVibz.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-3 pt-2">
+            <Link to="/safety" className="btn-secondary px-5 py-2.5 text-sm">
+              Safety Center
+            </Link>
+            <Link to="/guidelines" className="btn-ghost px-4 py-2.5 text-sm">
+              Community Guidelines
+            </Link>
+          </div>
+        </GlassCard>
+      </section>
+
+      {/* FAQ */}
+      <section className="max-w-3xl mx-auto space-y-6">
+        <div className="text-center space-y-2">
+          <GlassBadge tone="neutral">Questions</GlassBadge>
+          <h2 className="font-display text-3xl font-bold text-ink">
+            Frequently Asked Questions
+          </h2>
+        </div>
+
+        <div className="space-y-3">
+          {FAQS.map((faq, idx) => {
+            const isOpen = openFaq === idx;
+            return (
+              <GlassCard key={faq.q} variant="default" padding="none" className="overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setOpenFaq(isOpen ? null : idx)}
+                  aria-expanded={isOpen}
+                  className="w-full px-6 py-4 flex items-center justify-between gap-4 text-left"
+                >
+                  <span className="font-display font-semibold text-base text-ink">{faq.q}</span>
+                  <ChevronDown
+                    className={`w-5 h-5 text-ink-secondary shrink-0 transition-transform duration-200 ${
+                      isOpen ? 'rotate-180 text-accent-600' : ''
+                    }`}
+                  />
+                </button>
+                {isOpen && (
+                  <div className="px-6 pb-5 text-sm text-ink-secondary leading-relaxed border-t border-border/60 pt-3">
+                    {faq.a}
+                  </div>
+                )}
+              </GlassCard>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* FINAL CTA */}
+      <section>
+        <GlassCard variant="cream" padding="lg" className="text-center space-y-5">
+          <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink">
+            Ready to start a real conversation?
+          </h2>
+          <p className="text-sm sm:text-base text-ink-secondary max-w-xl mx-auto">
+            Join with Google in seconds and choose between one-to-one video calling or real-time text chat.
+          </p>
+          <div className="flex flex-wrap justify-center gap-3">
+            <Link to={startHref} className="btn-primary px-7 py-3 text-sm">
+              Start Chatting
+            </Link>
+            <Link to="/contact" className="btn-secondary px-6 py-3 text-sm">
+              Contact Us
+            </Link>
+          </div>
+        </GlassCard>
+      </section>
+    </PageTransition>
   );
 }

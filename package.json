@@ -17,6 +17,8 @@
     "build:backend": "npm run build --workspace=backend",
     "lint": "npm run lint --workspaces",
     "test": "npm run test --workspaces",
+    "test:e2e": "node backend/scripts/run-stage11-e2e.mjs",
+    "dev:local-infra": "node scripts/local-preview-infra.mjs",
     "db:generate": "npm run db:generate --workspace=backend",
     "db:push": "npm run db:push --workspace=backend",
     "db:migrate": "npm run db:migrate --workspace=backend",

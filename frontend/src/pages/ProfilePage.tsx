@@ -1,332 +1,272 @@
-import { useState } from 'react';
+import { useState, FormEvent } from 'react';
+import { Crown, CheckCircle2, Globe, Languages, Edit3, X } from 'lucide-react';
+import { GenderOption } from '@randomvibz/shared';
 import { useAuth } from '../hooks/useAuth';
-
-const COUNTRIES = [
-  { code: 'US', name: 'United States' },
-  { code: 'GB', name: 'United Kingdom' },
-  { code: 'CA', name: 'Canada' },
-  { code: 'AU', name: 'Australia' },
-  { code: 'DE', name: 'Germany' },
-  { code: 'FR', name: 'France' },
-  { code: 'JP', name: 'Japan' },
-  { code: 'BR', name: 'Brazil' },
-  { code: 'IN', name: 'India' },
-  { code: 'MX', name: 'Mexico' },
-  { code: 'ES', name: 'Spain' },
-  { code: 'IT', name: 'Italy' },
-  { code: 'KR', name: 'South Korea' },
-  { code: 'NL', name: 'Netherlands' },
-  { code: 'SG', name: 'Singapore' },
-  { code: 'OTHER', name: 'Other' },
-];
-
-const LANGUAGES = [
-  { code: 'en', name: 'English' },
-  { code: 'es', name: 'Spanish' },
-  { code: 'fr', name: 'French' },
-  { code: 'de', name: 'German' },
-  { code: 'ja', name: 'Japanese' },
-  { code: 'pt', name: 'Portuguese' },
-  { code: 'ko', name: 'Korean' },
-  { code: 'zh', name: 'Chinese' },
-  { code: 'it', name: 'Italian' },
-  { code: 'ru', name: 'Russian' },
-  { code: 'ar', name: 'Arabic' },
-  { code: 'hi', name: 'Hindi' },
-  { code: 'nl', name: 'Dutch' },
-  { code: 'tr', name: 'Turkish' },
-  { code: 'pl', name: 'Polish' },
-];
+import { GlassCard, GlassBadge, GlassButton, PageTransition } from '../components/ui';
 
 export function ProfilePage() {
   const { user, updateProfile } = useAuth();
-  const [isEditing, setIsEditing] = useState(false);
-  const [formData, setFormData] = useState({
-    username: user?.username || '',
-    avatarUrl: user?.avatarUrl || '',
-    country: user?.country || '',
-    language: user?.language || 'en',
-  });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [isSaving, setIsSaving] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const [error, setError] = useState('');
 
-  const handleChange = (name: string, value: string) => {
-    setFormData(prev => ({ ...prev, [name]: value }));
-    if (errors[name]) {
-      setErrors(prev => ({ ...prev, [name]: '' }));
-    }
-  };
+  const [username, setUsername] = useState(user?.username || '');
+  const [displayName, setDisplayName] = useState(user?.displayName || '');
+  const [bio, setBio] = useState(user?.bio || '');
+  const [country, setCountry] = useState(user?.country || '');
+  const [language, setLanguage] = useState(user?.language || 'en');
+  const [gender, setGender] = useState<GenderOption>(user?.gender || GenderOption.UNSPECIFIED);
 
-  const validateForm = (): boolean => {
-    const newErrors: Record<string, string> = {};
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setFeedback('');
+    setSaving(true);
 
-    if (!formData.username) {
-      newErrors.username = 'Username is required';
-    } else if (formData.username.length < 3) {
-      newErrors.username = 'Username must be at least 3 characters';
-    } else if (formData.username.length > 30) {
-      newErrors.username = 'Username must be less than 30 characters';
-    } else if (!/^[a-zA-Z0-9_]+$/.test(formData.username)) {
-      newErrors.username = 'Username can only contain letters, numbers, and underscores';
-    }
-
-    if (formData.avatarUrl && !/^https?:\/\/.+/.test(formData.avatarUrl)) {
-      newErrors.avatarUrl = 'Please enter a valid URL';
-    }
-
-    if (formData.country && formData.country.length !== 2) {
-      newErrors.country = 'Invalid country code';
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
-
-  const handleSave = async () => {
-    if (!validateForm()) return;
-
-    setIsSaving(true);
     try {
       await updateProfile({
-        username: formData.username,
-        avatarUrl: formData.avatarUrl || null,
-        country: formData.country || null,
-        language: formData.language,
+        username: username.trim(),
+        displayName: displayName.trim() || null,
+        bio: bio.trim() || null,
+        country: country || null,
+        language,
+        gender,
       });
-      setIsEditing(false);
-    } catch (err: any) {
-      if (err.message.includes('USERNAME_TAKEN')) {
-        setErrors({ username: 'Username already taken' });
-      } else {
-        setErrors({ form: err.message || 'Failed to update profile' });
-      }
+      setEditing(false);
+      setFeedback('Profile updated cleanly.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save profile.');
     } finally {
-      setIsSaving(false);
+      setSaving(false);
     }
-  };
-
-  const handleCancel = () => {
-    setFormData({
-      username: user?.username || '',
-      avatarUrl: user?.avatarUrl || '',
-      country: user?.country || '',
-      language: user?.language || 'en',
-    });
-    setErrors({});
-    setIsEditing(false);
   };
 
   return (
-    <div className="max-w-3xl mx-auto space-y-8">
-      {/* Profile Header */}
-      <div className="card-neon p-6 md:p-8 text-center">
-        <div className="relative w-32 h-32 mx-auto mb-6">
-          {formData.avatarUrl ? (
+    <PageTransition className="max-w-3xl mx-auto space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-3xl font-bold text-ink">Your Profile</h1>
+          <p className="text-sm text-ink-secondary">
+            Manage what chat partners see. Your private email and exact date of birth remain hidden.
+          </p>
+        </div>
+        {!editing && (
+          <GlassButton
+            variant="secondary"
+            leftIcon={<Edit3 className="w-4 h-4" />}
+            onClick={() => {
+              setUsername(user?.username || '');
+              setDisplayName(user?.displayName || '');
+              setBio(user?.bio || '');
+              setCountry(user?.country || '');
+              setLanguage(user?.language || 'en');
+              setGender(user?.gender || GenderOption.UNSPECIFIED);
+              setEditing(true);
+            }}
+          >
+            Edit Profile
+          </GlassButton>
+        )}
+      </div>
+
+      {feedback && (
+        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4" />
+          <span>{feedback}</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-700">
+          {error}
+        </div>
+      )}
+
+      {/* Profile Header Card — verified Google photo only (no file upload inputs) */}
+      <GlassCard
+        variant={user?.isPremium ? 'cream' : 'elevated'}
+        padding="lg"
+        className="space-y-6"
+      >
+        <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5">
+          {user?.avatarUrl ? (
             <img
-              src={formData.avatarUrl}
-              alt={formData.username}
-              className="w-full h-full rounded-full object-cover border-4 border-primary-500/30"
+              src={user.avatarUrl}
+              alt={user.displayName || user.username}
+              className="w-20 h-20 rounded-3xl object-cover border-2 border-white shadow-glass-sm shrink-0"
             />
           ) : (
-            <div className="w-full h-full rounded-full bg-gradient-to-br from-primary-500 to-pink-500 flex items-center justify-center border-4 border-primary-500/30">
-              <span className="text-4xl font-bold text-white">{formData.username?.[0]?.toUpperCase() || 'U'}</span>
+            <div className="w-20 h-20 rounded-3xl bg-accent-100 border border-accent-200 flex items-center justify-center font-display text-2xl font-bold text-accent-700 shrink-0">
+              {(user?.displayName || user?.username || 'U')[0].toUpperCase()}
             </div>
           )}
-          {isEditing && (
-            <label className="absolute bottom-0 right-0 w-10 h-10 rounded-full bg-primary-600 text-white flex items-center justify-center cursor-pointer hover:scale-105 transition-transform">
-              <input type="file" accept="image/*" className="sr-only" onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) {
-                  // In production, upload to cloud storage
-                  // For now, use object URL
-                  handleChange('avatarUrl', URL.createObjectURL(file));
-                }
-              }} />
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
-              </svg>
-            </label>
-          )}
+
+          <div className="flex-1 text-center sm:text-left space-y-2">
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+              <h2 className="font-display text-2xl font-bold text-ink">
+                {user?.displayName || user?.username}
+              </h2>
+              {user?.isPremium && (
+                <GlassBadge tone="accent">
+                  <Crown className="w-3.5 h-3.5" />
+                  Plus Member
+                </GlassBadge>
+              )}
+              {user?.isAdult && <GlassBadge tone="success">18+ Verified</GlassBadge>}
+            </div>
+            <p className="text-sm text-ink-secondary">@{user?.username}</p>
+            {user?.bio && <p className="text-sm text-ink leading-relaxed pt-1">{user.bio}</p>}
+          </div>
         </div>
 
-        <h1 className="font-display text-3xl font-bold mb-2">
-          @{formData.username}
-          {isEditing && (
-            <span className="ml-2 text-sm font-normal text-dark-100">(editing)</span>
-          )}
-        </h1>
-
-        <div className="flex items-center justify-center gap-4 text-sm text-dark-100">
-          {formData.country && (
-            <span className="flex items-center gap-1 px-3 py-1 rounded-full bg-dark-300/50">
-              <span className="text-lg">{getCountryFlag(formData.country)}</span>
-              {COUNTRIES.find(c => c.code === formData.country)?.name || formData.country}
-            </span>
-          )}
-          <span className="flex items-center gap-1 px-3 py-1 rounded-full bg-dark-300/50">
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-            </svg>
-            {LANGUAGES.find(l => l.code === formData.language)?.name || formData.language}
-          </span>
+        <div className="grid sm:grid-cols-3 gap-3 pt-4 border-t border-border text-xs">
+          <div className="rounded-2xl bg-white/80 border border-border p-3.5">
+            <p className="text-ink-secondary flex items-center gap-1.5">
+              <Globe className="w-3.5 h-3.5 text-accent-600" /> Country
+            </p>
+            <p className="font-semibold text-ink mt-1">{user?.country || 'Global'}</p>
+          </div>
+          <div className="rounded-2xl bg-white/80 border border-border p-3.5">
+            <p className="text-ink-secondary flex items-center gap-1.5">
+              <Languages className="w-3.5 h-3.5 text-accent-600" /> Language
+            </p>
+            <p className="font-semibold text-ink mt-1 uppercase">{user?.language || 'en'}</p>
+          </div>
+          <div className="rounded-2xl bg-white/80 border border-border p-3.5">
+            <p className="text-ink-secondary">Member Since</p>
+            <p className="font-semibold text-ink mt-1">
+              {user?.createdAt ? new Date(user.createdAt).toLocaleDateString() : 'Active'}
+            </p>
+          </div>
         </div>
+      </GlassCard>
 
-        {!isEditing && (
-          <div className="mt-4 flex gap-3">
-            <button onClick={() => setIsEditing(true)} className="btn-secondary">
-              Edit Profile
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Profile Form */}
-      <div className="card p-6 md:p-8">
-        <h2 className="font-display text-xl font-bold mb-6">
-          {isEditing ? 'Edit Profile' : 'Profile Information'}
-        </h2>
-
-        {errors.form && (
-          <div className="mb-6 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm" role="alert">
-            {errors.form}
-          </div>
-        )}
-
-        <form onSubmit={(e) => { e.preventDefault(); handleSave(); }} className="space-y-6" noValidate>
-          <div>
-            <label htmlFor="username" className="label">Username</label>
-            <div className="relative">
-              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-dark-100">@</span>
-              <input
-                id="username"
-                type="text"
-                value={formData.username}
-                onChange={(e) => handleChange('username', e.target.value)}
-                className={`input pl-10 ${errors.username ? 'input-error' : ''}`}
-                disabled={!isEditing}
-                minLength={3}
-                maxLength={30}
-                pattern="[a-zA-Z0-9_]+"
-                required
-              />
-            </div>
-            {errors.username && <p className="mt-1 text-sm text-red-400" role="alert">{errors.username}</p>}
-          </div>
-
-          <div>
-            <label htmlFor="avatarUrl" className="label">Profile Picture URL</label>
-            <input
-              id="avatarUrl"
-              type="url"
-              value={formData.avatarUrl}
-              onChange={(e) => handleChange('avatarUrl', e.target.value)}
-              className={`input ${errors.avatarUrl ? 'input-error' : ''}`}
-              placeholder="https://example.com/avatar.jpg"
-              disabled={!isEditing}
-            />
-            {errors.avatarUrl && <p className="mt-1 text-sm text-red-400" role="alert">{errors.avatarUrl}</p>}
-            <p className="mt-1 text-xs text-dark-200">Enter a direct image URL (HTTPS recommended)</p>
-          </div>
-
-          <div className="grid sm:grid-cols-2 gap-6">
-            <div>
-              <label htmlFor="country" className="label">Country</label>
-              <select
-                id="country"
-                value={formData.country}
-                onChange={(e) => handleChange('country', e.target.value)}
-                className={`input ${errors.country ? 'input-error' : ''}`}
-                disabled={!isEditing}
+      {/* Edit Form */}
+      {editing && (
+        <GlassCard variant="elevated" padding="lg">
+          <form onSubmit={handleSave} className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-xl font-semibold text-ink">Update Details</h3>
+              <button
+                type="button"
+                onClick={() => setEditing(false)}
+                className="p-2 rounded-xl hover:bg-cement-50 text-ink-secondary"
+                aria-label="Close edit form"
               >
-                <option value="">Not specified</option>
-                {COUNTRIES.map((c) => (
-                  <option key={c.code} value={c.code}>{c.name}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="language" className="label">Language</label>
-              <select
-                id="language"
-                value={formData.language}
-                onChange={(e) => handleChange('language', e.target.value)}
-                className="input"
-                disabled={!isEditing}
-              >
-                {LANGUAGES.map((l) => (
-                  <option key={l.code} value={l.code}>{l.name}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {isEditing && (
-            <div className="flex gap-3 pt-4 border-t border-dark-300">
-              <button type="submit" className="btn-primary flex-1" disabled={isSaving}>
-                {isSaving ? 'Saving...' : 'Save Changes'}
-              </button>
-              <button type="button" onClick={handleCancel} className="btn-secondary flex-1">
-                Cancel
+                <X className="w-4 h-4" />
               </button>
             </div>
-          )}
 
-          {!isEditing && (
-            <div className="pt-4 border-t border-dark-300">
-              <div className="text-center text-dark-100">
-                <p>Member since {user?.createdAt ? new Date(user.createdAt).toLocaleDateString() : 'N/A'}</p>
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="prof-username" className="label">Username</label>
+                <input
+                  id="prof-username"
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={30}
+                  pattern="[a-zA-Z0-9_]+"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  className="input"
+                />
+              </div>
+              <div>
+                <label htmlFor="prof-display" className="label">Display Name</label>
+                <input
+                  id="prof-display"
+                  type="text"
+                  minLength={2}
+                  maxLength={50}
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  className="input"
+                />
               </div>
             </div>
-          )}
-        </form>
-      </div>
 
-      {/* Privacy & Safety Settings */}
-      <div className="card p-6 md:p-8">
-        <h2 className="font-display text-xl font-bold mb-6">Privacy & Safety</h2>
-        <div className="space-y-6">
-          <div className="flex items-center justify-between p-4 bg-dark-300/30 rounded-xl">
             <div>
-              <h3 className="font-medium">Show my country</h3>
-              <p className="text-dark-100 text-sm">Display your country to chat partners</p>
+              <label htmlFor="prof-bio" className="label">Short Bio (Optional)</label>
+              <textarea
+                id="prof-bio"
+                rows={3}
+                maxLength={280}
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+                placeholder="Share topics you enjoy chatting about…"
+                className="input resize-none"
+              />
             </div>
-            <label className="relative inline-flex items-center cursor-pointer">
-              <input type="checkbox" className="sr-only peer" defaultChecked />
-              <div className="w-11 h-6 bg-dark-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-500/20 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600"></div>
-            </label>
-          </div>
 
-          <div className="flex items-center justify-between p-4 bg-dark-300/30 rounded-xl">
-            <div>
-              <h3 className="font-medium">Show my language</h3>
-              <p className="text-dark-100 text-sm">Display your language to chat partners</p>
+            <div className="grid sm:grid-cols-3 gap-4">
+              <div>
+                <label htmlFor="prof-country" className="label">Country</label>
+                <select
+                  id="prof-country"
+                  value={country}
+                  onChange={(e) => setCountry(e.target.value)}
+                  className="input"
+                >
+                  <option value="">Global / Unspecified</option>
+                  <option value="US">United States</option>
+                  <option value="IN">India</option>
+                  <option value="GB">United Kingdom</option>
+                  <option value="CA">Canada</option>
+                  <option value="AU">Australia</option>
+                  <option value="DE">Germany</option>
+                  <option value="FR">France</option>
+                  <option value="JP">Japan</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="prof-lang" className="label">Language</label>
+                <select
+                  id="prof-lang"
+                  value={language}
+                  onChange={(e) => setLanguage(e.target.value)}
+                  className="input"
+                >
+                  <option value="en">English</option>
+                  <option value="te">Telugu</option>
+                  <option value="hi">Hindi</option>
+                  <option value="ta">Tamil</option>
+                  <option value="kn">Kannada</option>
+                  <option value="ml">Malayalam</option>
+                  <option value="es">Spanish</option>
+                  <option value="fr">French</option>
+                  <option value="de">German</option>
+                  <option value="ja">Japanese</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="prof-gender" className="label">Gender</label>
+                <select
+                  id="prof-gender"
+                  value={gender}
+                  onChange={(e) => setGender(e.target.value as GenderOption)}
+                  className="input"
+                >
+                  <option value={GenderOption.UNSPECIFIED}>Prefer not to say</option>
+                  <option value={GenderOption.FEMALE}>Female</option>
+                  <option value={GenderOption.MALE}>Male</option>
+                  <option value={GenderOption.NON_BINARY}>Non-Binary</option>
+                </select>
+              </div>
             </div>
-            <label className="relative inline-flex items-center cursor-pointer">
-              <input type="checkbox" className="sr-only peer" defaultChecked />
-              <div className="w-11 h-6 bg-dark-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-500/20 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600"></div>
-            </label>
-          </div>
 
-          <div className="flex items-center justify-between p-4 bg-dark-300/30 rounded-xl">
-            <div>
-              <h3 className="font-medium">Allow random matching</h3>
-              <p className="text-dark-100 text-sm">Be discoverable for random chat matches</p>
+            <div className="flex justify-end gap-3 pt-2">
+              <GlassButton variant="secondary" onClick={() => setEditing(false)}>
+                Cancel
+              </GlassButton>
+              <GlassButton type="submit" variant="primary" isLoading={saving}>
+                Save Changes
+              </GlassButton>
             </div>
-            <label className="relative inline-flex items-center cursor-pointer">
-              <input type="checkbox" className="sr-only peer" defaultChecked />
-              <div className="w-11 h-6 bg-dark-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-500/20 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600"></div>
-            </label>
-          </div>
-        </div>
-      </div>
-    </div>
+          </form>
+        </GlassCard>
+      )}
+    </PageTransition>
   );
-}
-
-function getCountryFlag(countryCode: string): string {
-  if (countryCode.length !== 2) return '🏳️';
-  const codePoints = countryCode.toUpperCase().split('').map(char => 127397 + char.charCodeAt(0));
-  return String.fromCodePoint(...codePoints);
 }

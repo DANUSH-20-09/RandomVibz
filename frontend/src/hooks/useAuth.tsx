@@ -1,26 +1,18 @@
-import { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
+import { createContext, useContext, ReactNode, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { UserProfile, ApiResponse } from '@randomvibz/shared';
+import { UserProfile, ApiResponse, OnboardingInput, UpdateProfileInput } from '@randomvibz/shared';
 
 interface AuthContextType {
   user: UserProfile | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  signup: (data: SignupData) => Promise<void>;
-  googleLogin: (credential: string) => Promise<void>;
+  googleLogin: (credential: string) => Promise<UserProfile>;
+  completeOnboarding: (data: OnboardingInput) => Promise<UserProfile>;
   logout: () => Promise<void>;
+  logoutAll: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
   refreshUser: () => Promise<void>;
-  updateProfile: (data: Partial<UserProfile>) => Promise<void>;
-}
-
-interface SignupData {
-  email: string;
-  username: string;
-  password: string;
-  dateOfBirth: string;
-  country?: string;
-  language?: string;
+  updateProfile: (data: UpdateProfileInput) => Promise<UserProfile>;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -37,77 +29,64 @@ async function fetchApi<T>(endpoint: string, options: RequestInit = {}): Promise
     credentials: 'include',
   });
 
-  const data = await res.json();
+  const data = (await res.json()) as ApiResponse<unknown> & T;
 
   if (!res.ok) {
-    throw new Error(data.error?.message || 'Request failed');
+    const err = new Error(data.error?.message || 'Request failed') as Error & { code?: string };
+    err.code = data.error?.code;
+    throw err;
   }
 
   return data;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<UserProfile | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
   const queryClient = useQueryClient();
 
-  // Fetch current user on mount
-  const { data: userData, refetch } = useQuery({
+  const {
+    data: user = null,
+    isPending,
+    refetch,
+  } = useQuery({
     queryKey: ['auth', 'me'],
-    queryFn: () => fetchApi<ApiResponse<{ user: UserProfile }>>('/auth/me').then(r => r.data?.user || null),
+    queryFn: async () => {
+      try {
+        const res = await fetchApi<ApiResponse<{ user: UserProfile | null }>>('/auth/me');
+        return res.data?.user ?? null;
+      } catch {
+        return null;
+      }
+    },
     retry: false,
     staleTime: 1000 * 60 * 5,
   });
-
-  useEffect(() => {
-    if (userData) {
-      setUser(userData);
-    }
-    setIsLoading(false);
-  }, [userData]);
 
   const refreshUser = useCallback(async () => {
     await refetch();
   }, [refetch]);
 
-  const loginMutation = useMutation({
-    mutationFn: ({ email, password }: { email: string; password: string }) =>
-      fetchApi<ApiResponse<{ user: UserProfile; tokens: any }>>('/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ email, password }),
-      }),
-    onSuccess: (data) => {
-      if (data.data?.user) {
-        setUser(data.data.user);
-        queryClient.setQueryData(['auth', 'me'], data.data.user);
-      }
-    },
-  });
-
-  const signupMutation = useMutation({
-    mutationFn: (data: SignupData) =>
-      fetchApi<ApiResponse<{ user: UserProfile; tokens: any }>>('/auth/register', {
-        method: 'POST',
-        body: JSON.stringify(data),
-      }),
-    onSuccess: (data) => {
-      if (data.data?.user) {
-        setUser(data.data.user);
-        queryClient.setQueryData(['auth', 'me'], data.data.user);
-      }
-    },
-  });
-
   const googleLoginMutation = useMutation({
     mutationFn: (credential: string) =>
-      fetchApi<ApiResponse<{ user: UserProfile; tokens: any }>>('/auth/google', {
+      fetchApi<ApiResponse<{ user: UserProfile }>>('/auth/google', {
         method: 'POST',
         body: JSON.stringify({ credential }),
       }),
-    onSuccess: (data) => {
-      if (data.data?.user) {
-        setUser(data.data.user);
-        queryClient.setQueryData(['auth', 'me'], data.data.user);
+    onSuccess: (res) => {
+      if (res.data?.user) {
+        queryClient.setQueryData(['auth', 'me'], res.data.user);
+      }
+    },
+  });
+
+  const onboardingMutation = useMutation({
+    mutationFn: (payload: OnboardingInput) =>
+      fetchApi<ApiResponse<{ user: UserProfile }>>('/auth/onboarding', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (res) => {
+      if (res.data?.user) {
+        queryClient.setQueryData(['auth', 'me'], res.data.user);
       }
     },
   });
@@ -115,65 +94,97 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logoutMutation = useMutation({
     mutationFn: () => fetchApi<ApiResponse>('/auth/logout', { method: 'POST' }),
     onSuccess: () => {
-      setUser(null);
+      queryClient.setQueryData(['auth', 'me'], null);
+      queryClient.clear();
+    },
+  });
+
+  const logoutAllMutation = useMutation({
+    mutationFn: () => fetchApi<ApiResponse>('/auth/logout-all', { method: 'POST' }),
+    onSuccess: () => {
+      queryClient.setQueryData(['auth', 'me'], null);
+      queryClient.clear();
+    },
+  });
+
+  const deleteAccountMutation = useMutation({
+    mutationFn: () => fetchApi<ApiResponse>('/user/account', { method: 'DELETE' }),
+    onSuccess: () => {
       queryClient.setQueryData(['auth', 'me'], null);
       queryClient.clear();
     },
   });
 
   const updateProfileMutation = useMutation({
-    mutationFn: (data: Partial<UserProfile>) =>
+    mutationFn: (payload: UpdateProfileInput) =>
       fetchApi<ApiResponse<{ user: UserProfile }>>('/user/profile', {
         method: 'PATCH',
-        body: JSON.stringify(data),
+        body: JSON.stringify(payload),
       }),
-    onSuccess: (data) => {
-      if (data.data?.user) {
-        setUser(data.data.user);
-        queryClient.setQueryData(['auth', 'me'], data.data.user);
+    onSuccess: (res) => {
+      if (res.data?.user) {
+        queryClient.setQueryData(['auth', 'me'], res.data.user);
       }
     },
   });
 
-  const login = useCallback(async (email: string, password: string) => {
-    await loginMutation.mutateAsync({ email, password });
-  }, [loginMutation]);
+  const googleLogin = useCallback(
+    async (credential: string) => {
+      const res = await googleLoginMutation.mutateAsync(credential);
+      return res.data!.user;
+    },
+    [googleLoginMutation]
+  );
 
-  const signup = useCallback(async (data: SignupData) => {
-    await signupMutation.mutateAsync(data);
-  }, [signupMutation]);
-
-  const googleLogin = useCallback(async (credential: string) => {
-    await googleLoginMutation.mutateAsync(credential);
-  }, [googleLoginMutation]);
+  const completeOnboarding = useCallback(
+    async (data: OnboardingInput) => {
+      const res = await onboardingMutation.mutateAsync(data);
+      return res.data!.user;
+    },
+    [onboardingMutation]
+  );
 
   const logout = useCallback(async () => {
     await logoutMutation.mutateAsync();
   }, [logoutMutation]);
 
-  const updateProfile = useCallback(async (data: Partial<UserProfile>) => {
-    await updateProfileMutation.mutateAsync(data);
-  }, [updateProfileMutation]);
+  const logoutAll = useCallback(async () => {
+    await logoutAllMutation.mutateAsync();
+  }, [logoutAllMutation]);
 
-  const value: AuthContextType = {
-    user,
-    isAuthenticated: !!user,
-    isLoading,
-    login,
-    signup,
-    googleLogin,
-    logout,
-    refreshUser,
-    updateProfile,
-  };
+  const deleteAccount = useCallback(async () => {
+    await deleteAccountMutation.mutateAsync();
+  }, [deleteAccountMutation]);
+
+  const updateProfile = useCallback(
+    async (data: UpdateProfileInput) => {
+      const res = await updateProfileMutation.mutateAsync(data);
+      return res.data!.user;
+    },
+    [updateProfileMutation]
+  );
 
   return (
-    <AuthContext.Provider value={value}>
+    <AuthContext.Provider
+      value={{
+        user,
+        isAuthenticated: Boolean(user),
+        isLoading: isPending,
+        googleLogin,
+        completeOnboarding,
+        logout,
+        logoutAll,
+        deleteAccount,
+        refreshUser,
+        updateProfile,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAuth() {
   const context = useContext(AuthContext);
   if (!context) {

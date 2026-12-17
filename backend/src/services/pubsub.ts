@@ -1,5 +1,5 @@
 // Random Vibz Backend - Redis Pub/Sub Service
-import Redis from 'ioredis';
+import { Redis } from 'ioredis';
 import { logger } from '../utils/logger.js';
 
 export interface PubSubMessage {

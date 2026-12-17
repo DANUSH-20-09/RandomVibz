@@ -207,6 +207,7 @@ export const UpdateMembershipConfigSchema = z.object({
 export const MatchPreferencesSchema = z.object({
   country: z.string().length(2).optional(),
   language: z.string().min(2).max(5).optional(),
+  girlsOnly: z.boolean().optional(),
 });
 
 export const ReportUserSchema = z.object({
@@ -318,11 +319,14 @@ export const MatchFoundMessage = z.object({
   partner: z.object({
     id: z.string(),
     username: z.string(),
+    displayName: z.string().nullable().optional(),
     avatarUrl: z.string().nullable(),
     country: z.string().nullable(),
     language: z.string(),
+    premiumBadge: z.boolean().optional(),
   }),
   isVideo: z.boolean(),
+  isInitiator: z.boolean().optional(),
 });
 
 export const TextMessageReceivedMessage = z.object({

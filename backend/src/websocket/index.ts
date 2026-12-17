@@ -1,94 +1,201 @@
-// Random Vibz Backend - WebSocket Handler
+// Random Vibz Backend - Real-Time WebSocket Signaling & Messaging Handler
 import { FastifyInstance, FastifyRequest } from 'fastify';
 import { WebSocket } from 'ws';
 import jwt from 'jsonwebtoken';
+import {
+  ClientMessage,
+  ServerMessage,
+  JwtPayload,
+  UserStatus,
+  MatchPreferences,
+  ReportReason,
+} from '@randomvibz/shared';
+import { SessionStatus, SignalType } from '@prisma/client';
 import { config } from '../config.js';
 import { MatchingService } from '../services/matching.js';
 import { PubSubService, PUBSUB_CHANNELS } from '../services/pubsub.js';
-import { ClientMessage, ServerMessage, JwtPayload, UserStatus } from '@randomvibz/shared';
 import { logger } from '../utils/logger.js';
-import { PrismaClient, SessionStatus, SignalType } from '@prisma/client';
 
 interface AuthenticatedWebSocket extends WebSocket {
   userId?: string;
   user?: JwtPayload;
-  sessionId?: string;
-  isVideo?: boolean;
+  activeSessionId?: string;
+  activeMode?: 'text' | 'video';
 }
 
-interface PendingMatch {
-  userId: string;
-  preferences: { country?: string; language?: string };
+interface SavedQueuePref {
+  preferences: MatchPreferences;
   isVideo: boolean;
-  ws: AuthenticatedWebSocket;
-  resolve: (value: void | PromiseLike<void>) => void;
-  reject: (reason?: Error) => void;
 }
 
-interface WebSocketRequest extends FastifyRequest {
-  query: {
-    token?: string;
+const SIGNAL_TYPE_MAP: Record<'offer' | 'answer' | 'ice-candidate' | 'end', SignalType> = {
+  offer: SignalType.OFFER,
+  answer: SignalType.ANSWER,
+  'ice-candidate': SignalType.ICE_CANDIDATE,
+  end: SignalType.END,
+};
+
+function setupPubSubListeners(
+  pubsub: PubSubService,
+  activeConnections: Map<string, AuthenticatedWebSocket>,
+  savedPreferences: Map<string, SavedQueuePref>
+) {
+  const sendToUser = (targetUserId: string, msg: ServerMessage) => {
+    const ws = activeConnections.get(targetUserId);
+    if (ws) {
+      send(ws, msg);
+    }
   };
-}
 
-function setupPubSubListeners(pubsub: PubSubService, activeConnections: Map<string, WebSocket>) {
-  // Text message forwarding
-  pubsub.subscribe(PUBSUB_CHANNELS.TEXT_MESSAGE, (payload) => {
-    const { sessionId, message, excludeUserId } = payload as { sessionId: string; message: ServerMessage; excludeUserId?: string };
-    // In a real implementation, we'd track which user is in which session
-    // For now, broadcast to all connections except sender
+  void pubsub.subscribe(PUBSUB_CHANNELS.MATCH_FOUND, (payload) => {
+    const data = payload as {
+      sessionId: string;
+      targetUserId: string;
+      partner: ServerMessage & { type: 'MATCH_FOUND' };
+      isVideo: boolean;
+      isInitiator: boolean;
+    } & { partnerProfile: Extract<ServerMessage, { type: 'MATCH_FOUND' }>['partner'] };
+
+    const ws = activeConnections.get(data.targetUserId);
+    if (ws) {
+      ws.activeSessionId = data.sessionId;
+      ws.activeMode = data.isVideo ? 'video' : 'text';
+      send(ws, {
+        type: 'MATCH_FOUND',
+        sessionId: data.sessionId,
+        partner: data.partnerProfile,
+        isVideo: data.isVideo,
+        isInitiator: data.isInitiator,
+      });
+    }
   });
 
-  // Video signal forwarding
-  pubsub.subscribe(PUBSUB_CHANNELS.VIDEO_SIGNAL, (payload) => {
-    const { sessionId, signal, fromUserId } = payload as { sessionId: string; signal: unknown; fromUserId: string };
+  void pubsub.subscribe(PUBSUB_CHANNELS.TEXT_MESSAGE, (payload) => {
+    const data = payload as {
+      sessionId: string;
+      recipientId: string;
+      message: { id: string; senderId: string; content: string; createdAt: string };
+    };
+    const ws = activeConnections.get(data.recipientId);
+    if (ws && (!ws.activeSessionId || ws.activeSessionId === data.sessionId)) {
+      send(ws, {
+        type: 'TEXT_MESSAGE',
+        sessionId: data.sessionId,
+        message: data.message,
+      });
+    }
   });
 
-  // Session end notification
-  pubsub.subscribe(PUBSUB_CHANNELS.SESSION_END, (payload) => {
-    const { sessionId, userId } = payload as { sessionId: string; userId: string };
+  void pubsub.subscribe(PUBSUB_CHANNELS.VIDEO_SIGNAL, (payload) => {
+    const data = payload as {
+      sessionId: string;
+      recipientId: string;
+      fromUserId: string;
+      signal: { type: 'offer' | 'answer' | 'ice-candidate' | 'end'; payload: unknown };
+    };
+    const ws = activeConnections.get(data.recipientId);
+    if (ws && (!ws.activeSessionId || ws.activeSessionId === data.sessionId)) {
+      send(ws, {
+        type: 'VIDEO_SIGNAL',
+        sessionId: data.sessionId,
+        fromUserId: data.fromUserId,
+        signal: data.signal,
+      });
+    }
   });
 
-  // Partner disconnected
-  pubsub.subscribe(PUBSUB_CHANNELS.PARTNER_DISCONNECTED, (payload) => {
-    const { sessionId, userId } = payload as { sessionId: string; userId: string };
+  void pubsub.subscribe(PUBSUB_CHANNELS.SESSION_END, (payload) => {
+    const data = payload as { sessionId: string; recipientId: string };
+    const ws = activeConnections.get(data.recipientId);
+    if (ws) {
+      if (ws.activeSessionId === data.sessionId) {
+        ws.activeSessionId = undefined;
+      }
+      sendToUser(data.recipientId, {
+        type: 'SESSION_ENDED',
+        sessionId: data.sessionId,
+      });
+    }
   });
 
-  // Match found
-  pubsub.subscribe(PUBSUB_CHANNELS.MATCH_FOUND, (payload) => {
-    const { sessionId, userId, partner, isVideo } = payload as { sessionId: string; userId: string; partner: unknown; isVideo: boolean };
+  void pubsub.subscribe(PUBSUB_CHANNELS.PARTNER_DISCONNECTED, (payload) => {
+    const data = payload as { sessionId: string; recipientId: string };
+    const ws = activeConnections.get(data.recipientId);
+    if (ws) {
+      if (ws.activeSessionId === data.sessionId) {
+        ws.activeSessionId = undefined;
+      }
+      sendToUser(data.recipientId, {
+        type: 'PARTNER_DISCONNECTED',
+        sessionId: data.sessionId,
+      });
+    }
   });
+
+  // Keep savedPreferences cleanly accessible if instance handles local state
+  void savedPreferences;
 }
 
 export function setupWebSocket(app: FastifyInstance) {
   const matchingService = new MatchingService(app.redis, app.prisma);
   const pubsub = app.pubsub;
-  const pendingMatches = new Map<string, PendingMatch>(); // userId -> pending match
 
-  // Track active WebSocket connections for message forwarding
-  const activeConnections = new Map<string, WebSocket>(); // userId -> ws
+  const activeConnections = new Map<string, AuthenticatedWebSocket>();
+  const savedPreferences = new Map<string, SavedQueuePref>();
 
-  // Subscribe to PubSub channels for message forwarding
-  // setupPubSubListeners(pubsub, activeConnections);
+  setupPubSubListeners(pubsub, activeConnections, savedPreferences);
 
-  // WebSocket route with authentication
-  app.register(async function (fastify) {
+  app.register(async function wsRoutes(fastify) {
     fastify.get('/ws', { websocket: true }, async (connection: AuthenticatedWebSocket, request: FastifyRequest) => {
-      // Track this connection
-      connection.on('open', () => {
-        if (connection.userId) {
-          activeConnections.set(connection.userId, connection);
+      const earlyFrames: Buffer[] = [];
+      let isReady = false;
+      let isClosed = false;
+
+      const processFrame = async (data: Buffer) => {
+        try {
+          const raw = JSON.parse(data.toString());
+          const parsed = ClientMessage.safeParse(raw);
+          if (!parsed.success) {
+            send(connection, {
+              type: 'ERROR',
+              code: 'INVALID_MESSAGE',
+              message: 'Invalid message payload',
+            });
+            return;
+          }
+          await handleMessage(
+            connection,
+            parsed.data,
+            fastify,
+            matchingService,
+            savedPreferences,
+            pubsub
+          );
+        } catch (err) {
+          logger.warn({ err, userId: connection.userId }, 'Failed to process WebSocket frame');
+          send(connection, {
+            type: 'ERROR',
+            code: 'INVALID_MESSAGE',
+            message: 'Invalid message format',
+          });
         }
+      };
+
+      // Attach listeners synchronously before any await so early client frames are never lost
+      connection.on('message', (data: Buffer) => {
+        if (!isReady) {
+          if (earlyFrames.length < 20) earlyFrames.push(data);
+          return;
+        }
+        void processFrame(data);
       });
 
       connection.on('close', () => {
-        if (connection.userId) {
-          activeConnections.delete(connection.userId);
-        }
+        isClosed = true;
       });
 
-      // Authenticate via query param token or cookie
-      const token = (request.query as { token?: string })?.token ||
+      const token =
+        (request.query as { token?: string })?.token ||
         request.cookies?.accessToken ||
         request.headers.authorization?.replace('Bearer ', '');
 
@@ -101,55 +208,57 @@ export function setupWebSocket(app: FastifyInstance) {
         const decoded = jwt.verify(token, config.JWT_SECRET) as JwtPayload;
         const user = await fastify.prisma.user.findUnique({
           where: { id: decoded.sub },
-          select: { id: true, isActive: true, isSuspended: true, role: true, status: true },
+          select: {
+            id: true,
+            isActive: true,
+            isSuspended: true,
+            isAdult: true,
+            onboardingCompleted: true,
+            role: true,
+          },
         });
+
+        if (isClosed) return;
 
         if (!user || !user.isActive || user.isSuspended) {
           connection.close(4002, 'Account disabled or suspended');
           return;
         }
 
+        if (!user.isAdult || !user.onboardingCompleted) {
+          connection.close(4005, '18+ onboarding required');
+          return;
+        }
+
+        // Replace any prior active tab/socket for the same user cleanly to prevent simultaneous multi-session conflicts
+        const existingSocket = activeConnections.get(user.id);
+        if (existingSocket && existingSocket !== connection && existingSocket.readyState === WebSocket.OPEN) {
+          send(existingSocket, {
+            type: 'ERROR',
+            code: 'SESSION_REPLACED',
+            message: 'Another active tab opened a session for this account.',
+          });
+          existingSocket.close(4009, 'Replaced by newer session');
+        }
+
         connection.userId = user.id;
         connection.user = { ...decoded, role: user.role };
+        activeConnections.set(user.id, connection);
 
-        // Update user status to ONLINE
         await fastify.prisma.user.update({
           where: { id: user.id },
           data: { status: UserStatus.ONLINE, lastActiveAt: new Date() },
         });
 
-        logger.info({ userId: user.id }, 'WebSocket connected');
+        if (isClosed) return;
 
-        // Send connection acknowledged
+        isReady = true;
         send(connection, { type: 'HEARTBEAT_ACK' });
 
-        // Handle messages
-        connection.on('message', async (data: Buffer) => {
-          try {
-            const message = JSON.parse(data.toString()) as ClientMessage;
-            await handleMessage(connection, message, fastify, matchingService, pendingMatches, pubsub);
-          } catch (err) {
-            logger.warn({ err, userId: connection.userId }, 'Invalid WebSocket message');
-            send(connection, {
-              type: 'ERROR',
-              code: 'INVALID_MESSAGE',
-              message: 'Invalid message format',
-            });
-          }
-        });
+        for (const frame of earlyFrames.splice(0)) {
+          await processFrame(frame);
+        }
 
-        // Handle close
-        connection.on('close', async (code: number, reason: Buffer) => {
-          logger.info({ userId: connection.userId, code, reason: reason.toString() }, 'WebSocket closed');
-          await handleDisconnect(connection, fastify, matchingService, pendingMatches, pubsub);
-        });
-
-        // Handle errors
-        connection.on('error', (err: Error) => {
-          logger.error({ err, userId: connection.userId }, 'WebSocket error');
-        });
-
-        // Heartbeat interval
         const heartbeatInterval = setInterval(() => {
           if (connection.readyState === WebSocket.OPEN) {
             send(connection, { type: 'HEARTBEAT_ACK' });
@@ -158,7 +267,23 @@ export function setupWebSocket(app: FastifyInstance) {
           }
         }, 30000);
 
-        connection.on('close', () => clearInterval(heartbeatInterval));
+        connection.on('close', async () => {
+          clearInterval(heartbeatInterval);
+          if (activeConnections.get(user.id) === connection) {
+            activeConnections.delete(user.id);
+            await handleDisconnect(
+              connection,
+              fastify,
+              matchingService,
+              savedPreferences,
+              pubsub
+            );
+          }
+        });
+
+        connection.on('error', (err: Error) => {
+          logger.error({ err, userId: connection.userId }, 'WebSocket connection error');
+        });
       } catch (err) {
         if (err instanceof jwt.TokenExpiredError) {
           connection.close(4003, 'Token expired');
@@ -171,7 +296,7 @@ export function setupWebSocket(app: FastifyInstance) {
     });
   });
 
-  logger.info('✅ WebSocket handler registered');
+  logger.info('✅ WebSocket signaling & chat handler registered');
 }
 
 async function handleMessage(
@@ -179,22 +304,21 @@ async function handleMessage(
   message: ClientMessage,
   fastify: FastifyInstance,
   matchingService: MatchingService,
-  pendingMatches: Map<string, PendingMatch>,
+  savedPreferences: Map<string, SavedQueuePref>,
   pubsub: PubSubService
 ) {
-  const userId = ws.userId!;
-
   switch (message.type) {
     case 'JOIN_TEXT_QUEUE':
-      await handleJoinQueue(ws, message.preferences, false, fastify, matchingService, pendingMatches);
+      await handleJoinQueue(ws, message.preferences, false, fastify, matchingService, savedPreferences, pubsub);
       break;
 
     case 'JOIN_VIDEO_QUEUE':
-      await handleJoinQueue(ws, message.preferences, true, fastify, matchingService, pendingMatches);
+      await handleJoinQueue(ws, message.preferences, true, fastify, matchingService, savedPreferences, pubsub);
       break;
 
     case 'LEAVE_QUEUE':
-      await handleLeaveQueue(ws, fastify, matchingService, pendingMatches);
+      await matchingService.leaveQueue(ws.userId!);
+      send(ws, { type: 'SESSION_ENDED', sessionId: '' });
       break;
 
     case 'TEXT_MESSAGE':
@@ -202,15 +326,17 @@ async function handleMessage(
       break;
 
     case 'NEXT_USER':
-      await handleNextUser(ws, message.sessionId, fastify, matchingService, pendingMatches, pubsub);
+      await handleNextUser(ws, message.sessionId, fastify, matchingService, savedPreferences, pubsub);
       break;
 
     case 'END_SESSION':
-      await handleEndSession(ws, message.sessionId, fastify, matchingService, pubsub);
+      await endSessionAndNotify(ws.activeSessionId || message.sessionId, ws.userId!, false, fastify, matchingService, pubsub);
+      ws.activeSessionId = undefined;
+      send(ws, { type: 'SESSION_ENDED', sessionId: message.sessionId });
       break;
 
     case 'VIDEO_SIGNAL':
-      await handleVideoSignal(ws, message as { type: 'VIDEO_SIGNAL'; sessionId: string; signal: { type: 'offer' | 'answer' | 'ice-candidate' | 'end'; payload: unknown } }, fastify, pubsub);
+      await handleVideoSignal(ws, message, fastify, pubsub);
       break;
 
     case 'REPORT_USER':
@@ -218,171 +344,147 @@ async function handleMessage(
       break;
 
     case 'BLOCK_USER':
-      await handleBlockUser(ws, message, fastify, matchingService);
+      await handleBlockUser(ws, message, fastify, matchingService, pubsub);
       break;
 
     case 'HEARTBEAT':
       send(ws, { type: 'HEARTBEAT_ACK' });
       break;
-
-    default:
-      send(ws, { type: 'ERROR', code: 'UNKNOWN_MESSAGE_TYPE', message: 'Unknown message type' });
   }
 }
 
 async function handleJoinQueue(
   ws: AuthenticatedWebSocket,
-  preferences: { country?: string; language?: string } | undefined,
+  preferences: MatchPreferences | undefined,
   isVideo: boolean,
   fastify: FastifyInstance,
   matchingService: MatchingService,
-  pendingMatches: Map<string, PendingMatch>
+  savedPreferences: Map<string, SavedQueuePref>,
+  pubsub: PubSubService
 ) {
   const userId = ws.userId!;
 
   try {
-    // Check if already in a session
-    const activeKey = `user:active:${userId}`;
-    const existingSession = await fastify.redis.get(activeKey);
+    // End stale active session on reconnect/requeue attempt cleanly if needed
+    const existingSession = await fastify.redis.get(`user:active:${userId}`);
     if (existingSession && existingSession !== 'none' && existingSession !== 'queued') {
-      send(ws, { type: 'ERROR', code: 'ALREADY_IN_SESSION', message: 'You are already in a session' });
+      send(ws, { type: 'ERROR', code: 'ALREADY_IN_SESSION', message: 'Leave your active chat before joining the queue' });
       return;
     }
 
-    // Join queue
-    await matchingService.joinQueue(userId, preferences || {}, isVideo);
-
-    // Store pending match for immediate matching attempt
-    const pending: PendingMatch = {
-      userId,
-      preferences: preferences || {},
-      isVideo,
-      ws,
-      resolve: () => {},
-      reject: () => {},
-    };
-    pendingMatches.set(userId, pending);
+    const sanitized = await matchingService.joinQueue(userId, preferences || {}, isVideo);
+    savedPreferences.set(userId, { preferences: sanitized, isVideo });
+    ws.activeMode = isVideo ? 'video' : 'text';
 
     send(ws, { type: 'QUEUE_JOINED', queueType: isVideo ? 'video' : 'text' });
 
-    // Try to find match immediately
-    await tryMatch(userId, fastify, matchingService, pendingMatches);
+    await attemptMatch(ws, userId, sanitized, isVideo, matchingService, pubsub);
   } catch (err) {
-    if (err instanceof Error && err.message === 'USER_ALREADY_IN_SESSION') {
-      send(ws, { type: 'ERROR', code: 'ALREADY_IN_SESSION', message: 'You are already in a session' });
+    const code = err instanceof Error ? err.message : 'QUEUE_ERROR';
+    if (code === 'USER_ALREADY_IN_SESSION') {
+      send(ws, { type: 'ERROR', code: 'ALREADY_IN_SESSION', message: 'You are already in an active session' });
+    } else if (code === 'GIRLS_ONLY_NOT_ELIGIBLE') {
+      send(ws, {
+        type: 'ERROR',
+        code: 'GIRLS_ONLY_NOT_ELIGIBLE',
+        message: 'Girls-Only matching requires an active membership and verified eligibility in Profile Settings',
+      });
     } else {
-      logger.error({ err, userId }, 'Failed to join queue');
-      send(ws, { type: 'ERROR', code: 'QUEUE_ERROR', message: 'Failed to join queue' });
+      logger.error({ err, userId }, 'Failed to join matching queue');
+      send(ws, { type: 'ERROR', code: 'QUEUE_ERROR', message: 'Unable to enter matching queue' });
     }
   }
 }
 
-async function handleLeaveQueue(
-  ws: AuthenticatedWebSocket,
-  fastify: FastifyInstance,
-  matchingService: MatchingService,
-  pendingMatches: Map<string, PendingMatch>
-) {
-  const userId = ws.userId!;
-  await matchingService.leaveQueue(userId);
-  pendingMatches.delete(userId);
-  send(ws, { type: 'SESSION_ENDED', sessionId: '' });
-}
-
-async function tryMatch(
+async function attemptMatch(
+  callerWs: AuthenticatedWebSocket,
   userId: string,
-  fastify: FastifyInstance,
+  preferences: MatchPreferences,
+  isVideo: boolean,
   matchingService: MatchingService,
-  pendingMatches: Map<string, PendingMatch>
+  pubsub: PubSubService
 ) {
-  const pending = pendingMatches.get(userId);
-  if (!pending) return;
+  const match = await matchingService.findMatch(userId, preferences, isVideo);
+  if (!match) return;
 
-  const match = await matchingService.findMatch(userId, pending.preferences, pending.isVideo);
+  callerWs.activeSessionId = match.sessionId;
+  callerWs.activeMode = isVideo ? 'video' : 'text';
 
-  if (match) {
-    // Notify both users
-    send(pending.ws, {
-      type: 'MATCH_FOUND',
-      sessionId: match.sessionId,
-      partner: match.partnerProfile,
-      isVideo: pending.isVideo,
-    });
+  // Caller initiates WebRTC offer (`isInitiator: true`)
+  send(callerWs, {
+    type: 'MATCH_FOUND',
+    sessionId: match.sessionId,
+    partner: match.partnerProfile,
+    isVideo,
+    isInitiator: true,
+  });
 
-    // Publish match found event for partner notification
-    // The partner's WebSocket will receive this via PubSub
-    await matchingService.pubsub.publish('match:found', {
-      sessionId: match.sessionId,
-      userId: match.partnerId,
-      partner: match.partnerProfile,
-      isVideo: pending.isVideo,
-    });
-
-    pendingMatches.delete(userId);
-    // Also remove partner from pending if they were waiting
-    pendingMatches.delete(match.partnerId);
-  }
+  // Notify partner across local or sibling instance (`isInitiator: false`)
+  await pubsub.publish(PUBSUB_CHANNELS.MATCH_FOUND, {
+    sessionId: match.sessionId,
+    targetUserId: match.partnerId,
+    partnerProfile: match.callerProfile,
+    isVideo,
+    isInitiator: false,
+  });
 }
 
 async function handleTextMessage(
   ws: AuthenticatedWebSocket,
-  message: { type: 'TEXT_MESSAGE'; sessionId: string; content: string },
+  message: Extract<ClientMessage, { type: 'TEXT_MESSAGE' }>,
   fastify: FastifyInstance,
   pubsub: PubSubService
 ) {
   const userId = ws.userId!;
 
-  // Verify session belongs to user
   const session = await fastify.prisma.textSession.findUnique({
     where: { id: message.sessionId },
     select: { user1Id: true, user2Id: true, status: true },
   });
 
-  if (!session || session.status !== 'ACTIVE') {
-    send(ws, { type: 'ERROR', code: 'SESSION_NOT_FOUND', message: 'Session not found or ended' });
+  if (!session || session.status !== SessionStatus.ACTIVE) {
+    send(ws, { type: 'ERROR', code: 'SESSION_NOT_FOUND', message: 'Chat session is not active' });
     return;
   }
 
   if (session.user1Id !== userId && session.user2Id !== userId) {
-    send(ws, { type: 'ERROR', code: 'FORBIDDEN', message: 'Not a participant in this session' });
+    send(ws, { type: 'ERROR', code: 'FORBIDDEN', message: 'Not a participant in this chat' });
     return;
   }
 
-  // Save message
-  const savedMessage = await fastify.prisma.textMessage.create({
+  const trimmed = message.content.trim();
+  if (!trimmed) return;
+
+  const saved = await fastify.prisma.textMessage.create({
     data: {
       sessionId: message.sessionId,
       senderId: userId,
-      content: message.content,
+      content: trimmed,
     },
     select: { id: true, senderId: true, content: true, createdAt: true },
   });
 
-  // Broadcast to both participants via PubSub
+  const payloadMessage = {
+    id: saved.id,
+    senderId: saved.senderId,
+    content: saved.content,
+    createdAt: saved.createdAt.toISOString(),
+  };
+
   const partnerId = session.user1Id === userId ? session.user2Id : session.user1Id;
 
-  // Send to sender
+  // Echo back to sender
   send(ws, {
     type: 'TEXT_MESSAGE',
     sessionId: message.sessionId,
-    message: {
-      id: savedMessage.id,
-      senderId: savedMessage.senderId,
-      content: savedMessage.content,
-      createdAt: savedMessage.createdAt.toISOString(),
-    },
+    message: payloadMessage,
   });
 
-  // Send to partner via PubSub
-  await pubsub.publish('text:message', {
+  // Deliver exclusively to matched partner
+  await pubsub.publish(PUBSUB_CHANNELS.TEXT_MESSAGE, {
     sessionId: message.sessionId,
-    message: {
-      id: savedMessage.id,
-      senderId: savedMessage.senderId,
-      content: savedMessage.content,
-      createdAt: savedMessage.createdAt.toISOString(),
-    },
     recipientId: partnerId,
+    message: payloadMessage,
   });
 }
 
@@ -391,128 +493,135 @@ async function handleNextUser(
   sessionId: string,
   fastify: FastifyInstance,
   matchingService: MatchingService,
-  pendingMatches: Map<string, PendingMatch>,
+  savedPreferences: Map<string, SavedQueuePref>,
   pubsub: PubSubService
 ) {
   const userId = ws.userId!;
+  const targetSession = ws.activeSessionId || sessionId;
 
-  // End current session
-  await endSessionInternal(sessionId, userId, fastify, matchingService, pubsub);
+  if (targetSession) {
+    await endSessionAndNotify(targetSession, userId, true, fastify, matchingService, pubsub);
+  }
+  ws.activeSessionId = undefined;
 
-  // Re-join queue with same preferences
-  const pending = pendingMatches.get(userId);
-  if (pending) {
-    await matchingService.joinQueue(userId, pending.preferences, pending.isVideo);
-    await tryMatch(userId, fastify, matchingService, pendingMatches);
+  const pref = savedPreferences.get(userId) ?? {
+    preferences: {},
+    isVideo: ws.activeMode === 'video',
+  };
+
+  try {
+    const sanitized = await matchingService.joinQueue(userId, pref.preferences, pref.isVideo);
+    send(ws, { type: 'QUEUE_JOINED', queueType: pref.isVideo ? 'video' : 'text' });
+    await attemptMatch(ws, userId, sanitized, pref.isVideo, matchingService, pubsub);
+  } catch (err) {
+    logger.error({ err, userId }, 'Failed to re-enter queue after Next');
+    send(ws, { type: 'ERROR', code: 'QUEUE_ERROR', message: 'Unable to find next user right now' });
   }
 }
 
-async function handleEndSession(
-  ws: AuthenticatedWebSocket,
-  sessionId: string,
-  fastify: FastifyInstance,
-  matchingService: MatchingService,
-  pubsub: PubSubService
-) {
-  const userId = ws.userId!;
-  await endSessionInternal(sessionId, userId, fastify, matchingService, pubsub);
-  send(ws, { type: 'SESSION_ENDED', sessionId });
-}
-
-async function endSessionInternal(
+async function endSessionAndNotify(
   sessionId: string,
   userId: string,
+  disconnectedStyle: boolean,
   fastify: FastifyInstance,
   matchingService: MatchingService,
   pubsub: PubSubService
 ) {
-  // Determine if video or text session
+  if (!sessionId) return;
+
   const videoSession = await fastify.prisma.videoSession.findUnique({
     where: { id: sessionId },
     select: { user1Id: true, user2Id: true, status: true },
   });
 
-  const textSession = !videoSession ? await fastify.prisma.textSession.findUnique({
-    where: { id: sessionId },
-    select: { user1Id: true, user2Id: true, status: true },
-  }) : null;
+  const textSession = !videoSession
+    ? await fastify.prisma.textSession.findUnique({
+        where: { id: sessionId },
+        select: { user1Id: true, user2Id: true, status: true },
+      })
+    : null;
 
   const session = videoSession || textSession;
   if (!session) return;
+  if (session.user1Id !== userId && session.user2Id !== userId) return;
 
-  const isVideo = !!videoSession;
-  await matchingService.endSession(sessionId, isVideo, userId);
-
-  // Notify partner via PubSub
   const partnerId = session.user1Id === userId ? session.user2Id : session.user1Id;
-  await pubsub.publish('session:end', { sessionId, userId });
+  await matchingService.endSession(sessionId, Boolean(videoSession), userId);
+
+  const channel = disconnectedStyle
+    ? PUBSUB_CHANNELS.PARTNER_DISCONNECTED
+    : PUBSUB_CHANNELS.SESSION_END;
+
+  await pubsub.publish(channel, {
+    sessionId,
+    recipientId: partnerId,
+  });
 }
 
 async function handleVideoSignal(
   ws: AuthenticatedWebSocket,
-  message: { type: 'VIDEO_SIGNAL'; sessionId: string; signal: { type: 'offer' | 'answer' | 'ice-candidate' | 'end'; payload: unknown } },
+  message: Extract<ClientMessage, { type: 'VIDEO_SIGNAL' }>,
   fastify: FastifyInstance,
   pubsub: PubSubService
 ) {
   const userId = ws.userId!;
 
-  // Verify session
   const session = await fastify.prisma.videoSession.findUnique({
     where: { id: message.sessionId },
     select: { user1Id: true, user2Id: true, status: true },
   });
 
-  if (!session || (session.user1Id !== userId && session.user2Id !== userId)) {
-    send(ws, { type: 'ERROR', code: 'SESSION_NOT_FOUND', message: 'Session not found' });
+  if (
+    !session ||
+    session.status === SessionStatus.ENDED ||
+    (session.user1Id !== userId && session.user2Id !== userId)
+  ) {
+    send(ws, { type: 'ERROR', code: 'SESSION_NOT_FOUND', message: 'Video session is not active' });
     return;
   }
 
-  // Save signal for debugging/reconnection
+  const mappedSignalType = SIGNAL_TYPE_MAP[message.signal.type];
   await fastify.prisma.videoSignal.create({
     data: {
       sessionId: message.sessionId,
       fromUserId: userId,
-      type: message.signal.type as SignalType,
-      payload: message.signal.payload as any,
+      type: mappedSignalType,
+      payload: (message.signal.payload ?? {}) as object,
     },
   });
 
-  // Forward to partner via PubSub
-  const partnerId = session.user1Id === userId ? session.user2Id : session.user1Id;
-  await pubsub.publish('video:signal', {
-    sessionId: message.sessionId,
-    signal: message.signal,
-    fromUserId: userId,
-  });
-
-  // Update session status if connecting
-  if (message.signal.type === 'answer' && session.status === 'CONNECTING') {
+  if (message.signal.type === 'answer' && session.status === SessionStatus.CONNECTING) {
     await fastify.prisma.videoSession.update({
       where: { id: message.sessionId },
       data: { status: SessionStatus.ACTIVE, connectedAt: new Date() },
     });
   }
+
+  const partnerId = session.user1Id === userId ? session.user2Id : session.user1Id;
+  await pubsub.publish(PUBSUB_CHANNELS.VIDEO_SIGNAL, {
+    sessionId: message.sessionId,
+    recipientId: partnerId,
+    fromUserId: userId,
+    signal: message.signal,
+  });
 }
 
 async function handleReportUser(
   ws: AuthenticatedWebSocket,
-  message: { type: 'REPORT_USER'; targetId: string; reason: string; description?: string },
+  message: Extract<ClientMessage, { type: 'REPORT_USER' }>,
   fastify: FastifyInstance
 ) {
   const userId = ws.userId!;
-
-  // Prevent self-report
   if (message.targetId === userId) {
     send(ws, { type: 'ERROR', code: 'SELF_REPORT', message: 'Cannot report yourself' });
     return;
   }
 
-  // Create report
   const report = await fastify.prisma.report.create({
     data: {
       reporterId: userId,
       reportedId: message.targetId,
-      reason: message.reason as any,
+      reason: message.reason as ReportReason,
       description: message.description,
     },
   });
@@ -522,27 +631,31 @@ async function handleReportUser(
 
 async function handleBlockUser(
   ws: AuthenticatedWebSocket,
-  message: { type: 'BLOCK_USER'; targetId: string },
+  message: Extract<ClientMessage, { type: 'BLOCK_USER' }>,
   fastify: FastifyInstance,
-  matchingService: MatchingService
+  matchingService: MatchingService,
+  pubsub: PubSubService
 ) {
   const userId = ws.userId!;
-
   if (message.targetId === userId) {
     send(ws, { type: 'ERROR', code: 'SELF_BLOCK', message: 'Cannot block yourself' });
     return;
   }
 
-  // Create block in database
-  await fastify.prisma.block.create({
-    data: {
-      blockerId: userId,
-      blockedId: message.targetId,
-    },
-  }).catch(() => {}); // Ignore duplicate
+  await fastify.prisma.block
+    .create({
+      data: { blockerId: userId, blockedId: message.targetId },
+    })
+    .catch(() => {});
 
-  // Add to Redis blocked set
-  await matchingService.blockUser(userId, message.targetId);
+  const endedSessionId = await matchingService.blockUser(userId, message.targetId);
+  if (endedSessionId) {
+    ws.activeSessionId = undefined;
+    await pubsub.publish(PUBSUB_CHANNELS.PARTNER_DISCONNECTED, {
+      sessionId: endedSessionId,
+      recipientId: message.targetId,
+    });
+  }
 
   send(ws, { type: 'USER_BLOCKED', userId: message.targetId });
 }
@@ -551,32 +664,27 @@ async function handleDisconnect(
   ws: AuthenticatedWebSocket,
   fastify: FastifyInstance,
   matchingService: MatchingService,
-  pendingMatches: Map<string, PendingMatch>,
+  savedPreferences: Map<string, SavedQueuePref>,
   pubsub: PubSubService
 ) {
   const userId = ws.userId;
   if (!userId) return;
 
-  // Remove from pending matches
-  pendingMatches.delete(userId);
-
-  // Leave queue
+  savedPreferences.delete(userId);
   await matchingService.leaveQueue(userId);
 
-  // Check if in active session
-  const activeKey = `user:active:${userId}`;
-  const sessionId = await fastify.redis.get(activeKey);
-
+  const sessionId =
+    ws.activeSessionId || (await fastify.redis.get(`user:active:${userId}`));
   if (sessionId && sessionId !== 'none' && sessionId !== 'queued') {
-    // End session
-    await endSessionInternal(sessionId, userId, fastify, matchingService, pubsub);
+    await endSessionAndNotify(sessionId, userId, true, fastify, matchingService, pubsub);
   }
 
-  // Update user status to OFFLINE
-  await fastify.prisma.user.update({
-    where: { id: userId },
-    data: { status: UserStatus.OFFLINE, lastActiveAt: new Date() },
-  });
+  await fastify.prisma.user
+    .update({
+      where: { id: userId },
+      data: { status: UserStatus.OFFLINE, lastActiveAt: new Date() },
+    })
+    .catch(() => {});
 }
 
 function send(ws: AuthenticatedWebSocket, message: ServerMessage) {

@@ -1,5 +1,5 @@
-// Random Vibz Backend - Authentication Middleware
-import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+// Random Vibz Backend - Authentication & Authorization Middleware
+import { FastifyRequest, FastifyReply } from 'fastify';
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
 import { JwtPayload, UserRole } from '@randomvibz/shared';
@@ -8,6 +8,10 @@ declare module 'fastify' {
   interface FastifyRequest {
     user?: JwtPayload;
     refreshTokenId?: string;
+    userContext?: {
+      isAdult: boolean;
+      onboardingCompleted: boolean;
+    };
   }
 }
 
@@ -16,8 +20,8 @@ export async function authenticate(
   reply: FastifyReply
 ) {
   try {
-    // Get token from cookie (preferred) or Authorization header
-    const token = request.cookies?.accessToken ||
+    const token =
+      request.cookies?.accessToken ||
       request.headers.authorization?.replace('Bearer ', '');
 
     if (!token) {
@@ -29,10 +33,16 @@ export async function authenticate(
 
     const decoded = jwt.verify(token, config.JWT_SECRET) as JwtPayload;
 
-    // Verify user still exists and is active
     const user = await request.server.prisma.user.findUnique({
       where: { id: decoded.sub },
-      select: { id: true, isActive: true, isSuspended: true, role: true },
+      select: {
+        id: true,
+        isActive: true,
+        isSuspended: true,
+        role: true,
+        isAdult: true,
+        onboardingCompleted: true,
+      },
     });
 
     if (!user || !user.isActive || user.isSuspended) {
@@ -43,6 +53,10 @@ export async function authenticate(
     }
 
     request.user = { ...decoded, role: user.role };
+    request.userContext = {
+      isAdult: user.isAdult,
+      onboardingCompleted: user.onboardingCompleted,
+    };
   } catch (err) {
     if (err instanceof jwt.TokenExpiredError) {
       return reply.status(401).send({
@@ -60,6 +74,24 @@ export async function authenticate(
   }
 }
 
+export async function requireAdult(
+  request: FastifyRequest,
+  reply: FastifyReply
+) {
+  await authenticate(request, reply);
+  if (reply.sent) return;
+
+  if (!request.userContext?.isAdult || !request.userContext?.onboardingCompleted) {
+    return reply.status(403).send({
+      success: false,
+      error: {
+        code: 'ONBOARDING_REQUIRED',
+        message: '18+ age verification and onboarding must be completed before accessing chat',
+      },
+    });
+  }
+}
+
 export function requireRole(...allowedRoles: UserRole[]) {
   return async (request: FastifyRequest, reply: FastifyReply) => {
     await authenticate(request, reply);
@@ -74,11 +106,12 @@ export function requireRole(...allowedRoles: UserRole[]) {
   };
 }
 
-export function optionalAuth(
+export async function optionalAuth(
   request: FastifyRequest,
-  reply: FastifyReply
+  _reply: FastifyReply
 ) {
-  const token = request.cookies?.accessToken ||
+  const token =
+    request.cookies?.accessToken ||
     request.headers.authorization?.replace('Bearer ', '');
 
   if (!token) return;

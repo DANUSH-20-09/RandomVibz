@@ -10,3 +10,4 @@ backend/.env
 *.tfstate
 *.tfstate.*
 coverage/
+.local-pgdata/

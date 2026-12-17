@@ -7,7 +7,7 @@ import websocket from '@fastify/websocket';
 import { config } from '../config.js';
 import { logger } from '../utils/logger.js';
 import { PrismaClient } from '@prisma/client';
-import Redis from 'ioredis';
+import { Redis } from 'ioredis';
 import { PubSubService } from '../services/pubsub.js';
 import { registerZodCompiler } from './zod.js';
 
@@ -38,7 +38,7 @@ export async function registerPlugins(app: FastifyInstance) {
     parseOptions: {
       httpOnly: true,
       secure: config.NODE_ENV === 'production',
-      sameSite: 'strict',
+      sameSite: 'lax',
     },
   });
 

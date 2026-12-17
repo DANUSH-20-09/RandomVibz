@@ -19,7 +19,7 @@ export class GoogleOAuthService {
   }
 
   /**
-   * Verify Google ID token and return user info
+   * Verify Google ID token and return normalized user info.
    */
   async verifyIdToken(idToken: string): Promise<GoogleUserInfo | null> {
     try {
@@ -34,24 +34,22 @@ export class GoogleOAuthService {
         return null;
       }
 
-      // Verify token is not expired
       if (payload.exp && payload.exp * 1000 < Date.now()) {
         logger.warn('Google ID token expired');
         return null;
       }
 
-      // Verify email is verified
-      if (!payload.email_verified) {
+      if (!payload.email_verified || !payload.email) {
         logger.warn('Google email not verified');
         return null;
       }
 
       return {
         sub: payload.sub,
-        email: (payload as any).email ?? '',
-        name: (payload as any).name ?? '',
-        picture: (payload as any).picture ?? '',
-        email_verified: (payload as any).email_verified ?? false,
+        email: payload.email,
+        name: payload.name ?? payload.email.split('@')[0],
+        picture: payload.picture,
+        email_verified: Boolean(payload.email_verified),
       };
     } catch (err) {
       logger.error({ err }, 'Failed to verify Google ID token');
@@ -60,7 +58,7 @@ export class GoogleOAuthService {
   }
 
   /**
-   * Verify access token and get user info
+   * Verify Google OAuth access token via userinfo endpoint.
    */
   async verifyAccessToken(accessToken: string): Promise<GoogleUserInfo | null> {
     try {
@@ -75,13 +73,24 @@ export class GoogleOAuthService {
         return null;
       }
 
-      const data = await response.json() as Record<string, unknown>;
+      const data = (await response.json()) as {
+        sub?: string;
+        email?: string;
+        name?: string;
+        picture?: string;
+        email_verified?: boolean;
+      };
+
+      if (!data.sub || !data.email || !data.email_verified) {
+        return null;
+      }
+
       return {
-        sub: (data.sub as string) ?? '',
-        email: (data.email as string) ?? '',
-        name: (data.name as string) ?? '',
-        picture: (data.picture as string) ?? '',
-        email_verified: (data.email_verified as boolean) ?? false,
+        sub: data.sub,
+        email: data.email,
+        name: data.name ?? data.email.split('@')[0],
+        picture: data.picture,
+        email_verified: Boolean(data.email_verified),
       };
     } catch (err) {
       logger.error({ err }, 'Failed to verify Google access token');
@@ -90,5 +99,4 @@ export class GoogleOAuthService {
   }
 }
 
-// Singleton instance
 export const googleOAuthService = new GoogleOAuthService();

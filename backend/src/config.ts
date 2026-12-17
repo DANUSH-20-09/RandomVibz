@@ -21,16 +21,19 @@ const envSchema = z.object({
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
 
-  // Cloud Storage
-  GCS_BUCKET: z.string().optional(),
-  GCS_PROJECT_ID: z.string().optional(),
+  // Payment Gateways (Server-side only — never expose secrets to frontend)
+  STRIPE_SECRET_KEY: z.string().optional(),
+  STRIPE_WEBHOOK_SECRET: z.string().optional(),
+  RAZORPAY_KEY_ID: z.string().optional(),
+  RAZORPAY_KEY_SECRET: z.string().optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
 
   // TURN Server (for WebRTC)
-  TURN_URLS: z.string().optional(), // comma-separated
+  TURN_URLS: z.string().optional(),
   TURN_USERNAME: z.string().optional(),
   TURN_CREDENTIAL: z.string().optional(),
 
-  // Frontend URL (for CORS)
+  // Frontend URL (for CORS & Checkout redirects)
   FRONTEND_URL: z.string().url().default('http://localhost:5173'),
 
   // Rate limiting
@@ -41,7 +44,6 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
 });
 
-// Provide default config for test environment
 const testConfig = {
   NODE_ENV: 'test' as const,
   PORT: 3000,
@@ -53,8 +55,11 @@ const testConfig = {
   JWT_REFRESH_EXPIRY: '7d',
   GOOGLE_CLIENT_ID: 'test-client-id',
   GOOGLE_CLIENT_SECRET: 'test-client-secret',
-  GCS_BUCKET: undefined,
-  GCS_PROJECT_ID: undefined,
+  STRIPE_SECRET_KEY: undefined,
+  STRIPE_WEBHOOK_SECRET: undefined,
+  RAZORPAY_KEY_ID: undefined,
+  RAZORPAY_KEY_SECRET: undefined,
+  RAZORPAY_WEBHOOK_SECRET: undefined,
   TURN_URLS: undefined,
   TURN_USERNAME: undefined,
   TURN_CREDENTIAL: undefined,
@@ -79,3 +84,8 @@ if (!parsed.success) {
 export const config = parsed.success ? parsed.data : testConfig;
 
 export type Config = typeof config;
+
+export function isGoogleOAuthConfigured(): boolean {
+  const id = config.GOOGLE_CLIENT_ID?.trim() || '';
+  return Boolean(id && !id.startsWith('your-') && id !== 'test-client-id' && id.endsWith('.apps.googleusercontent.com'));
+}

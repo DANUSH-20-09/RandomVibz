@@ -1,0 +1,520 @@
+// Random Vibz Backend - Membership & Verified Payment Service (Stripe + Razorpay)
+import crypto from 'crypto';
+import Stripe from 'stripe';
+import Razorpay from 'razorpay';
+import {
+  PrismaClient,
+  PaymentProvider,
+  PaymentStatus,
+  MembershipStatus,
+  GenderOption,
+} from '@prisma/client';
+import { config } from '../config.js';
+import { logger } from '../utils/logger.js';
+
+export const DEFAULT_PLAN_SLUG = 'randomvibz-plus';
+
+function getStripeClient(): Stripe | null {
+  if (!config.STRIPE_SECRET_KEY) return null;
+  return new Stripe(config.STRIPE_SECRET_KEY);
+}
+
+function getRazorpayClient(): Razorpay | null {
+  if (!config.RAZORPAY_KEY_ID || !config.RAZORPAY_KEY_SECRET) return null;
+  return new Razorpay({
+    key_id: config.RAZORPAY_KEY_ID,
+    key_secret: config.RAZORPAY_KEY_SECRET,
+  });
+}
+
+export function getPaymentGatewayAvailability() {
+  return {
+    stripe: Boolean(config.STRIPE_SECRET_KEY),
+    razorpay: Boolean(config.RAZORPAY_KEY_ID && config.RAZORPAY_KEY_SECRET),
+  };
+}
+
+export async function getOrCreateMembershipConfig(prisma: PrismaClient) {
+  let plan = await prisma.membershipConfig.findUnique({
+    where: { slug: DEFAULT_PLAN_SLUG },
+  });
+
+  if (!plan) {
+    plan = await prisma.membershipConfig.create({
+      data: {
+        slug: DEFAULT_PLAN_SLUG,
+      },
+    });
+  }
+
+  return plan;
+}
+
+export async function syncMembershipExpiration(prisma: PrismaClient, userId: string) {
+  const membership = await prisma.membership.findUnique({
+    where: { userId },
+  });
+
+  if (!membership) return null;
+
+  if (membership.status === MembershipStatus.ACTIVE && membership.currentPeriodEnd < new Date()) {
+    const updated = await prisma.membership.update({
+      where: { id: membership.id },
+      data: {
+        status: MembershipStatus.EXPIRED,
+        cancelAtPeriodEnd: false,
+      },
+    });
+
+    await prisma.premiumFeatures.upsert({
+      where: { userId },
+      update: {
+        premiumProfile: false,
+        hdVideo: false,
+        girlsOnlyMatching: false,
+      },
+      create: {
+        userId,
+        premiumProfile: false,
+        hdVideo: false,
+        girlsOnlyMatching: false,
+      },
+    });
+
+    return updated;
+  }
+
+  return membership;
+}
+
+export async function getMembershipStatusForUser(prisma: PrismaClient, userId: string) {
+  const [plan, membership, user] = await Promise.all([
+    getOrCreateMembershipConfig(prisma),
+    syncMembershipExpiration(prisma, userId),
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        gender: true,
+        genderConsentAt: true,
+        isSuspended: true,
+        isActive: true,
+      },
+    }),
+  ]);
+
+  const isActive =
+    Boolean(membership) &&
+    membership!.status === MembershipStatus.ACTIVE &&
+    membership!.currentPeriodEnd >= new Date();
+
+  const girlsOnlyEligible =
+    isActive &&
+    plan.girlsOnlyEnabled &&
+    user?.gender === GenderOption.FEMALE &&
+    Boolean(user?.genderConsentAt);
+
+  return {
+    plan,
+    isActive,
+    membership,
+    entitlements: {
+      premiumBadge: isActive && plan.premiumBadgeEnabled,
+      premiumAppearance: isActive && plan.premiumAppearanceEnabled,
+      enhancedVideoQuality: isActive && plan.enhancedVideoEnabled,
+      girlsOnlyMatching: girlsOnlyEligible,
+    },
+    girlsOnlyEligible,
+  };
+}
+
+export async function activateMembershipFromVerifiedPayment(
+  prisma: PrismaClient,
+  params: {
+    userId: string;
+    provider: PaymentProvider;
+    providerSessionId?: string;
+    providerPaymentId?: string;
+    amountCents: number;
+    currency: string;
+    externalCustomerId?: string;
+    externalSubscriptionId?: string;
+  }
+) {
+  const plan = await getOrCreateMembershipConfig(prisma);
+  const now = new Date();
+
+  return prisma.$transaction(async (tx) => {
+    const existingMembership = await tx.membership.findUnique({
+      where: { userId: params.userId },
+    });
+
+    const baseDate =
+      existingMembership &&
+      existingMembership.status === MembershipStatus.ACTIVE &&
+      existingMembership.currentPeriodEnd > now
+        ? existingMembership.currentPeriodEnd
+        : now;
+
+    const nextPeriodEnd = new Date(
+      baseDate.getTime() + plan.billingIntervalDays * 24 * 60 * 60 * 1000
+    );
+
+    const membership = await tx.membership.upsert({
+      where: { userId: params.userId },
+      create: {
+        userId: params.userId,
+        status: MembershipStatus.ACTIVE,
+        provider: params.provider,
+        externalCustomerId: params.externalCustomerId,
+        externalSubscriptionId: params.externalSubscriptionId,
+        startedAt: now,
+        currentPeriodStart: now,
+        currentPeriodEnd: nextPeriodEnd,
+        cancelAtPeriodEnd: false,
+      },
+      update: {
+        status: MembershipStatus.ACTIVE,
+        provider: params.provider,
+        externalCustomerId: params.externalCustomerId ?? existingMembership?.externalCustomerId,
+        externalSubscriptionId:
+          params.externalSubscriptionId ?? existingMembership?.externalSubscriptionId,
+        currentPeriodStart: now,
+        currentPeriodEnd: nextPeriodEnd,
+        cancelAtPeriodEnd: false,
+        canceledAt: null,
+      },
+    });
+
+    if (params.providerSessionId) {
+      await tx.paymentTransaction.upsert({
+        where: { providerSessionId: params.providerSessionId },
+        create: {
+          userId: params.userId,
+          membershipId: membership.id,
+          provider: params.provider,
+          providerSessionId: params.providerSessionId,
+          providerPaymentId: params.providerPaymentId,
+          amountCents: params.amountCents,
+          currency: params.currency,
+          status: PaymentStatus.SUCCEEDED,
+          description: `${plan.name} (${plan.billingIntervalDays} days)`,
+          verifiedAt: now,
+        },
+        update: {
+          membershipId: membership.id,
+          providerPaymentId: params.providerPaymentId,
+          status: PaymentStatus.SUCCEEDED,
+          verifiedAt: now,
+        },
+      });
+    } else if (params.providerPaymentId) {
+      await tx.paymentTransaction.upsert({
+        where: { providerPaymentId: params.providerPaymentId },
+        create: {
+          userId: params.userId,
+          membershipId: membership.id,
+          provider: params.provider,
+          providerPaymentId: params.providerPaymentId,
+          amountCents: params.amountCents,
+          currency: params.currency,
+          status: PaymentStatus.SUCCEEDED,
+          description: `${plan.name} (${plan.billingIntervalDays} days)`,
+          verifiedAt: now,
+        },
+        update: {
+          membershipId: membership.id,
+          status: PaymentStatus.SUCCEEDED,
+          verifiedAt: now,
+        },
+      });
+    }
+
+    const user = await tx.user.findUnique({
+      where: { id: params.userId },
+      select: { gender: true, genderConsentAt: true },
+    });
+
+    await tx.premiumFeatures.upsert({
+      where: { userId: params.userId },
+      create: {
+        userId: params.userId,
+        premiumProfile: plan.premiumBadgeEnabled || plan.premiumAppearanceEnabled,
+        hdVideo: plan.enhancedVideoEnabled,
+        girlsOnlyMatching:
+          plan.girlsOnlyEnabled &&
+          user?.gender === GenderOption.FEMALE &&
+          Boolean(user?.genderConsentAt),
+      },
+      update: {
+        premiumProfile: plan.premiumBadgeEnabled || plan.premiumAppearanceEnabled,
+        hdVideo: plan.enhancedVideoEnabled,
+        girlsOnlyMatching:
+          plan.girlsOnlyEnabled &&
+          user?.gender === GenderOption.FEMALE &&
+          Boolean(user?.genderConsentAt),
+      },
+    });
+
+    return membership;
+  });
+}
+
+export async function createCheckoutForUser(
+  prisma: PrismaClient,
+  user: { id: string; email: string },
+  provider: PaymentProvider
+) {
+  const plan = await getOrCreateMembershipConfig(prisma);
+
+  if (!plan.isActive) {
+    throw Object.assign(new Error('Membership purchases are currently paused'), {
+      statusCode: 400,
+      code: 'PLAN_INACTIVE',
+    });
+  }
+
+  if (provider === PaymentProvider.STRIPE) {
+    const stripe = getStripeClient();
+    if (!stripe) {
+      throw Object.assign(
+        new Error('Stripe credentials are not configured on the server'),
+        { statusCode: 503, code: 'PAYMENT_GATEWAY_NOT_CONFIGURED' }
+      );
+    }
+
+    const session = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      customer_email: user.email,
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency: 'usd',
+            unit_amount: plan.priceCentsUsd,
+            product_data: {
+              name: plan.name,
+              description: plan.description,
+            },
+          },
+        },
+      ],
+      metadata: {
+        userId: user.id,
+        planSlug: plan.slug,
+      },
+      success_url: `${config.FRONTEND_URL}/payment?provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${config.FRONTEND_URL}/payment?canceled=1`,
+    });
+
+    await prisma.paymentTransaction.create({
+      data: {
+        userId: user.id,
+        provider: PaymentProvider.STRIPE,
+        providerSessionId: session.id,
+        amountCents: plan.priceCentsUsd,
+        currency: 'USD',
+        status: PaymentStatus.PENDING,
+        description: `${plan.name} checkout`,
+      },
+    });
+
+    return {
+      provider: PaymentProvider.STRIPE,
+      sessionId: session.id,
+      checkoutUrl: session.url,
+      amount: plan.priceCentsUsd,
+      currency: 'USD',
+    };
+  }
+
+  // Razorpay order creation (INR)
+  const razorpay = getRazorpayClient();
+  if (!razorpay) {
+    throw Object.assign(
+      new Error('Razorpay credentials are not configured on the server'),
+      { statusCode: 503, code: 'PAYMENT_GATEWAY_NOT_CONFIGURED' }
+    );
+  }
+
+  const order = await razorpay.orders.create({
+    amount: plan.pricePaiseInr,
+    currency: 'INR',
+    receipt: `rv_${user.id.slice(-8)}_${Date.now()}`,
+    notes: {
+      userId: user.id,
+      planSlug: plan.slug,
+    },
+  });
+
+  await prisma.paymentTransaction.create({
+    data: {
+      userId: user.id,
+      provider: PaymentProvider.RAZORPAY,
+      providerSessionId: order.id,
+      amountCents: plan.pricePaiseInr,
+      currency: 'INR',
+      status: PaymentStatus.PENDING,
+      description: `${plan.name} Razorpay order`,
+    },
+  });
+
+  return {
+    provider: PaymentProvider.RAZORPAY,
+    orderId: order.id,
+    amount: plan.pricePaiseInr,
+    currency: 'INR',
+    keyId: config.RAZORPAY_KEY_ID,
+  };
+}
+
+export async function verifyStripePaymentForUser(
+  prisma: PrismaClient,
+  userId: string,
+  sessionId: string
+) {
+  const stripe = getStripeClient();
+  if (!stripe) {
+    throw Object.assign(
+      new Error('Stripe credentials are not configured on the server'),
+      { statusCode: 503, code: 'PAYMENT_GATEWAY_NOT_CONFIGURED' }
+    );
+  }
+
+  const session = await stripe.checkout.sessions.retrieve(sessionId);
+
+  if (session.metadata?.userId && session.metadata.userId !== userId) {
+    throw Object.assign(new Error('Checkout session does not belong to current user'), {
+      statusCode: 403,
+      code: 'FORBIDDEN',
+    });
+  }
+
+  if (session.payment_status !== 'paid') {
+    throw Object.assign(new Error('Payment has not completed yet'), {
+      statusCode: 402,
+      code: 'PAYMENT_NOT_COMPLETED',
+    });
+  }
+
+  const paymentIntentId =
+    typeof session.payment_intent === 'string'
+      ? session.payment_intent
+      : session.payment_intent?.id;
+
+  return activateMembershipFromVerifiedPayment(prisma, {
+    userId,
+    provider: PaymentProvider.STRIPE,
+    providerSessionId: session.id,
+    providerPaymentId: paymentIntentId,
+    amountCents: session.amount_total ?? 999,
+    currency: (session.currency || 'usd').toUpperCase(),
+    externalCustomerId:
+      typeof session.customer === 'string' ? session.customer : undefined,
+  });
+}
+
+export function verifyRazorpaySignature(
+  orderId: string,
+  paymentId: string,
+  signature: string,
+  secret: string
+): boolean {
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(`${orderId}|${paymentId}`)
+    .digest('hex');
+
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const providedBuf = Buffer.from(signature, 'utf8');
+  if (expectedBuf.length !== providedBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, providedBuf);
+}
+
+export async function verifyRazorpayPaymentForUser(
+  prisma: PrismaClient,
+  userId: string,
+  params: { orderId: string; paymentId: string; signature: string }
+) {
+  if (!config.RAZORPAY_KEY_SECRET) {
+    throw Object.assign(
+      new Error('Razorpay credentials are not configured on the server'),
+      { statusCode: 503, code: 'PAYMENT_GATEWAY_NOT_CONFIGURED' }
+    );
+  }
+
+  const valid = verifyRazorpaySignature(
+    params.orderId,
+    params.paymentId,
+    params.signature,
+    config.RAZORPAY_KEY_SECRET
+  );
+
+  if (!valid) {
+    throw Object.assign(new Error('Invalid payment signature'), {
+      statusCode: 400,
+      code: 'INVALID_PAYMENT_SIGNATURE',
+    });
+  }
+
+  const pendingTx = await prisma.paymentTransaction.findUnique({
+    where: { providerSessionId: params.orderId },
+  });
+
+  if (!pendingTx || pendingTx.userId !== userId) {
+    throw Object.assign(new Error('Payment order not found for user'), {
+      statusCode: 404,
+      code: 'ORDER_NOT_FOUND',
+    });
+  }
+
+  return activateMembershipFromVerifiedPayment(prisma, {
+    userId,
+    provider: PaymentProvider.RAZORPAY,
+    providerSessionId: params.orderId,
+    providerPaymentId: params.paymentId,
+    amountCents: pendingTx.amountCents,
+    currency: pendingTx.currency,
+  });
+}
+
+export async function handleStripeWebhookEvent(
+  prisma: PrismaClient,
+  rawBody: Buffer,
+  signature: string
+) {
+  const stripe = getStripeClient();
+  if (!stripe || !config.STRIPE_WEBHOOK_SECRET) {
+    throw Object.assign(new Error('Stripe webhook verification not configured'), {
+      statusCode: 503,
+      code: 'WEBHOOK_NOT_CONFIGURED',
+    });
+  }
+
+  const event = stripe.webhooks.constructEvent(
+    rawBody,
+    signature,
+    config.STRIPE_WEBHOOK_SECRET
+  );
+
+  if (event.type === 'checkout.session.completed') {
+    const session = event.data.object as Stripe.Checkout.Session;
+    const userId = session.metadata?.userId;
+    if (userId && session.payment_status === 'paid') {
+      await activateMembershipFromVerifiedPayment(prisma, {
+        userId,
+        provider: PaymentProvider.STRIPE,
+        providerSessionId: session.id,
+        providerPaymentId:
+          typeof session.payment_intent === 'string'
+            ? session.payment_intent
+            : undefined,
+        amountCents: session.amount_total ?? 999,
+        currency: (session.currency || 'usd').toUpperCase(),
+      });
+    }
+  } else {
+    logger.debug({ eventType: event.type }, 'Unhandled Stripe webhook event');
+  }
+
+  return { received: true, type: event.type };
+}

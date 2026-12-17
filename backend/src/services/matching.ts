@@ -1,12 +1,24 @@
-// Random Vibz Backend - Matching Engine Service
+// Random Vibz Backend - Atomic Mode-Separated Random Matching Engine
 import { Redis } from 'ioredis';
-import { PrismaClient, UserStatus, SessionStatus } from '@prisma/client';
+import {
+  PrismaClient,
+  UserStatus,
+  SessionStatus,
+  MembershipStatus,
+  GenderOption,
+} from '@prisma/client';
 import { MatchPreferences, UserProfile } from '@randomvibz/shared';
 import { logger } from '../utils/logger.js';
 
-interface MatchResult {
+export interface PublicMatchPartner extends UserProfile {
+  displayName?: string | null;
+  premiumBadge?: boolean;
+}
+
+export interface MatchResult {
   partnerId: string;
-  partnerProfile: UserProfile;
+  partnerProfile: PublicMatchPartner;
+  callerProfile: PublicMatchPartner;
   sessionId: string;
 }
 
@@ -17,239 +29,417 @@ interface QueueEntry {
   isVideo: boolean;
 }
 
+interface VerifiedUserRow {
+  id: string;
+  username: string;
+  displayName?: string | null;
+  avatarUrl: string | null;
+  country: string | null;
+  language: string;
+  showCountry?: boolean;
+  showLanguage?: boolean;
+  allowRandomMatch?: boolean;
+  isAdult?: boolean;
+  onboardingCompleted?: boolean;
+  gender?: GenderOption;
+  genderConsentAt?: Date | null;
+  isActive: boolean;
+  isSuspended: boolean;
+  membership?: {
+    status: MembershipStatus;
+    currentPeriodEnd: Date;
+  } | null;
+}
+
 export class MatchingService {
   private redis: Redis;
   private prisma: PrismaClient;
 
-  // Queue key patterns
-  private static TEXT_QUEUE_PREFIX = 'queue:text';
-  private static VIDEO_QUEUE_PREFIX = 'queue:video';
-  private static USER_ACTIVE_PREFIX = 'user:active';
-  private static USER_BLOCKED_PREFIX = 'user:blocked';
-
-  pubsub: any; // Will be set by WebSocket handler
+  private static readonly TEXT_QUEUE_POOL = 'queue:text:pool';
+  private static readonly VIDEO_QUEUE_POOL = 'queue:video:pool';
+  private static readonly QUEUE_META_PREFIX = 'queue:meta';
+  private static readonly USER_ACTIVE_PREFIX = 'user:active';
+  private static readonly USER_BLOCKED_PREFIX = 'user:blocked';
+  private static readonly USER_BLOCKED_BY_PREFIX = 'user:blocked_by';
+  private static readonly USER_LAST_PARTNER_PREFIX = 'user:last_partner';
 
   constructor(redis: Redis, prisma: PrismaClient) {
     this.redis = redis;
     this.prisma = prisma;
   }
 
-  // Distributed lock for matching
+  private static poolKey(isVideo: boolean): string {
+    return isVideo ? MatchingService.VIDEO_QUEUE_POOL : MatchingService.TEXT_QUEUE_POOL;
+  }
+
   private async acquireMatchLock(userId: string): Promise<boolean> {
-    const lockKey = `lock:match:${userId}`;
-    const acquired = await this.redis.set(lockKey, '1', 'PX', 5000, 'NX');
+    const acquired = await this.redis.set(`lock:match:${userId}`, '1', 'PX', 5000, 'NX');
     return acquired === 'OK';
   }
 
   private async releaseMatchLock(userId: string): Promise<void> {
-    const lockKey = `lock:match:${userId}`;
-    await this.redis.del(lockKey);
+    await this.redis.del(`lock:match:${userId}`);
   }
 
   /**
-   * Add user to matching queue
+   * Checks whether a user row qualifies for verified Girls-Only matching entitlement.
+   */
+  private async isGirlsOnlyEligible(user: VerifiedUserRow | null): Promise<boolean> {
+    if (!user) return false;
+    if (user.gender !== GenderOption.FEMALE || !user.genderConsentAt) return false;
+    if (
+      !user.membership ||
+      user.membership.status !== MembershipStatus.ACTIVE ||
+      user.membership.currentPeriodEnd < new Date()
+    ) {
+      return false;
+    }
+
+    const planConfig = await this.prisma.membershipConfig?.findUnique?.({
+      where: { slug: 'randomvibz-plus' },
+      select: { girlsOnlyEnabled: true },
+    });
+
+    return planConfig ? planConfig.girlsOnlyEnabled : true;
+  }
+
+  /**
+   * Sync user's persistent Postgres block list into fast Redis sets.
+   */
+  private async syncBlocksToRedis(userId: string): Promise<void> {
+    if (!this.prisma.block?.findMany) return;
+    try {
+      const blocks = await this.prisma.block.findMany({
+        where: { OR: [{ blockerId: userId }, { blockedId: userId }] },
+        select: { blockerId: true, blockedId: true },
+      });
+
+      for (const b of blocks) {
+        if (b.blockerId === userId) {
+          await this.redis.sadd(`${MatchingService.USER_BLOCKED_PREFIX}:${userId}`, b.blockedId);
+        } else {
+          await this.redis.sadd(`${MatchingService.USER_BLOCKED_BY_PREFIX}:${userId}`, b.blockerId);
+        }
+      }
+    } catch (err) {
+      logger.warn({ err, userId }, 'Unable to sync block records to Redis');
+    }
+  }
+
+  private toPublicPartner(user: VerifiedUserRow, isPremium: boolean): PublicMatchPartner {
+    return {
+      id: user.id,
+      username: user.username,
+      displayName: user.displayName ?? null,
+      avatarUrl: user.avatarUrl,
+      country: user.showCountry === false ? null : user.country,
+      language: user.showLanguage === false ? 'hidden' : user.language,
+      status: UserStatus.ONLINE,
+      premiumBadge: isPremium,
+    };
+  }
+
+  /**
+   * Add a user to either the Video queue or Text queue (strictly isolated).
    */
   async joinQueue(
     userId: string,
     preferences: MatchPreferences,
     isVideo: boolean
-  ): Promise<void> {
-    const queueType = isVideo ? 'video' : 'text';
-    const queueKey = this.buildQueueKey(queueType, preferences);
+  ): Promise<MatchPreferences> {
     const activeKey = `${MatchingService.USER_ACTIVE_PREFIX}:${userId}`;
-
-    // Check if user already has active session
     const existingSession = await this.redis.get(activeKey);
-    if (existingSession && existingSession !== 'none') {
+
+    if (existingSession && existingSession !== 'none' && existingSession !== 'queued') {
       throw new Error('USER_ALREADY_IN_SESSION');
     }
 
-    // Mark user as in queue
-    await this.redis.set(activeKey, 'queued', 'EX', 300); // 5 min TTL
+    const sanitizedPrefs: MatchPreferences = {
+      country: preferences.country,
+      language: preferences.language,
+      girlsOnly: false,
+    };
 
-    // Add to sorted set queue (score = timestamp for FIFO)
-    const entry: QueueEntry = { userId, preferences, timestamp: Date.now(), isVideo };
-    await this.redis.zadd(queueKey, Date.now(), JSON.stringify(entry));
+    if (preferences.girlsOnly && this.prisma.user?.findUnique) {
+      const user = (await this.prisma.user.findUnique({
+        where: { id: userId },
+        include: { membership: { select: { status: true, currentPeriodEnd: true } } },
+      })) as VerifiedUserRow | null;
 
-    logger.info({ userId, queueType, preferences }, 'User joined queue');
+      if (!(await this.isGirlsOnlyEligible(user))) {
+        throw new Error('GIRLS_ONLY_NOT_ELIGIBLE');
+      }
+      sanitizedPrefs.girlsOnly = true;
+    }
+
+    await this.syncBlocksToRedis(userId);
+
+    const now = Date.now();
+    const entry: QueueEntry = {
+      userId,
+      preferences: sanitizedPrefs,
+      timestamp: now,
+      isVideo,
+    };
+
+    // Ensure user cannot remain in both video and text queues simultaneously
+    const otherPool = MatchingService.poolKey(!isVideo);
+    await this.redis.zrem(otherPool, userId);
+
+    await this.redis.set(activeKey, 'queued', 'EX', 300);
+    await this.redis.set(
+      `${MatchingService.QUEUE_META_PREFIX}:${userId}`,
+      JSON.stringify(entry),
+      'EX',
+      300
+    );
+    await this.redis.zadd(MatchingService.poolKey(isVideo), now, userId);
+
+    logger.info({ userId, isVideo, preferences: sanitizedPrefs }, 'User joined queue');
+    return sanitizedPrefs;
   }
 
   /**
-   * Remove user from all queues
+   * Remove a user cleanly from both queues in O(log N) without KEYS scan.
    */
   async leaveQueue(userId: string): Promise<void> {
     const activeKey = `${MatchingService.USER_ACTIVE_PREFIX}:${userId}`;
-    await this.redis.del(activeKey);
-
-    // Remove from all possible queue keys (scan and remove)
-    const patterns = [
-      `${MatchingService.TEXT_QUEUE_PREFIX}:*`,
-      `${MatchingService.VIDEO_QUEUE_PREFIX}:*`,
-    ];
-
-    for (const pattern of patterns) {
-      const keys = await this.redis.keys(pattern);
-      for (const key of keys) {
-        const entries = await this.redis.zrange(key, 0, -1);
-        for (const entry of entries) {
-          try {
-            const parsed = JSON.parse(entry) as QueueEntry;
-            if (parsed.userId === userId) {
-              await this.redis.zrem(key, entry);
-            }
-          } catch {
-            // Ignore parse errors
-          }
-        }
-      }
+    const current = await this.redis.get(activeKey);
+    if (!current || current === 'queued') {
+      await this.redis.del(activeKey);
     }
+    await this.redis.del(`${MatchingService.QUEUE_META_PREFIX}:${userId}`);
+    await Promise.all([
+      this.redis.zrem(MatchingService.TEXT_QUEUE_POOL, userId),
+      this.redis.zrem(MatchingService.VIDEO_QUEUE_POOL, userId),
+    ]);
 
-    logger.info({ userId }, 'User left all queues');
+    logger.info({ userId }, 'User left queues');
   }
 
   /**
-   * Find a match for the user with distributed locking
+   * Atomically find an eligible random partner in the exact matching mode (Video or Text).
    */
   async findMatch(
     userId: string,
     preferences: MatchPreferences,
     isVideo: boolean
   ): Promise<MatchResult | null> {
-    const queueType = isVideo ? 'video' : 'text';
-
-    // Acquire distributed lock for this user
     const lockAcquired = await this.acquireMatchLock(userId);
     if (!lockAcquired) {
-      logger.warn({ userId }, 'Could not acquire match lock, user may already be matching');
+      logger.warn({ userId }, 'Could not acquire match lock');
       return null;
     }
 
     try {
-      // Get blocked users
-      const blockedKey = `${MatchingService.USER_BLOCKED_PREFIX}:${userId}`;
-      const blockedUsers = await this.redis.smembers(blockedKey);
-      const blockedSet = new Set(blockedUsers);
+      const pool = MatchingService.poolKey(isVideo);
+      const rawCandidates = await this.redis.zrange(pool, 0, 100);
+      if (rawCandidates.length === 0) return null;
 
-      // Build preference priorities (most specific first)
-      const priorities = this.buildPreferencePriorities(preferences);
+      const [blockedByMe, blockedMe, lastPartnerId] = await Promise.all([
+        this.redis.smembers(`${MatchingService.USER_BLOCKED_PREFIX}:${userId}`),
+        this.redis.smembers(`${MatchingService.USER_BLOCKED_BY_PREFIX}:${userId}`),
+        this.redis.get(`${MatchingService.USER_LAST_PARTNER_PREFIX}:${userId}`),
+      ]);
 
-      for (const pref of priorities) {
-        const queueKey = this.buildQueueKey(queueType, pref);
-        const match = await this.findCandidateInQueue(queueKey, userId, blockedSet);
+      const blockedSet = new Set<string>([...blockedByMe, ...blockedMe]);
 
-        if (match) {
-          // Create session in database
-          const session = await this.createSession(userId, match.partnerId, isVideo);
+      const caller = (await this.prisma.user.findUnique({
+        where: { id: userId },
+        include: { membership: { select: { status: true, currentPeriodEnd: true } } },
+      })) as VerifiedUserRow | null;
 
-          // Update active status for both users
-          const activeKey1 = `${MatchingService.USER_ACTIVE_PREFIX}:${userId}`;
-          const activeKey2 = `${MatchingService.USER_ACTIVE_PREFIX}:${match.partnerId}`;
-          await Promise.all([
-            this.redis.set(activeKey1, session.id, 'EX', 86400), // 24 hours
-            this.redis.set(activeKey2, session.id, 'EX', 86400),
-          ]);
+      if (!caller || !caller.isActive || caller.isSuspended || caller.allowRandomMatch === false) {
+        return null;
+      }
 
-          // Update user status in database
-          const status = isVideo ? UserStatus.IN_VIDEO_CHAT : UserStatus.IN_TEXT_CHAT;
-          await this.prisma.user.updateMany({
-            where: { id: { in: [userId, match.partnerId] } },
-            data: { status },
-          });
+      const callerPremium = Boolean(
+        caller.membership &&
+          caller.membership.status === MembershipStatus.ACTIVE &&
+          caller.membership.currentPeriodEnd >= new Date()
+      );
+      const callerGirlsEligible = await this.isGirlsOnlyEligible(caller);
 
-          logger.info({ userId, partnerId: match.partnerId, sessionId: session.id, isVideo }, 'Match found');
-          return { ...match, sessionId: session.id };
+      interface ScoredCandidate {
+        partnerId: string;
+        rawMember: string;
+        partnerRow: VerifiedUserRow;
+        partnerPremium: boolean;
+        score: number;
+      }
+
+      const nonRecentEligible: ScoredCandidate[] = [];
+      const recentFallback: ScoredCandidate[] = [];
+
+      for (const rawMember of rawCandidates) {
+        let candidateId = rawMember;
+        let parsedEntry: QueueEntry | null = null;
+        if (rawMember.startsWith('{')) {
+          try {
+            parsedEntry = JSON.parse(rawMember) as QueueEntry;
+            candidateId = parsedEntry.userId;
+          } catch {
+            continue;
+          }
+        }
+
+        if (!candidateId || candidateId === userId || blockedSet.has(candidateId)) {
+          continue;
+        }
+
+        const candidateStatus = await this.redis.get(
+          `${MatchingService.USER_ACTIVE_PREFIX}:${candidateId}`
+        );
+        if (candidateStatus !== 'queued') {
+          await this.redis.zrem(pool, rawMember);
+          continue;
+        }
+
+        // Load candidate metadata if present
+        let candidatePrefs: MatchPreferences = parsedEntry?.preferences ?? {};
+        if (!parsedEntry) {
+          const metaStr = await this.redis.get(`${MatchingService.QUEUE_META_PREFIX}:${candidateId}`);
+          if (metaStr) {
+            try {
+              const meta = JSON.parse(metaStr) as QueueEntry;
+              if (meta.isVideo !== isVideo) continue;
+              candidatePrefs = meta.preferences ?? {};
+            } catch {
+              // Ignore malformed meta
+            }
+          }
+        } else if (parsedEntry.isVideo !== isVideo) {
+          continue;
+        }
+
+        const partnerRow = (await this.prisma.user.findUnique({
+          where: { id: candidateId },
+          include: { membership: { select: { status: true, currentPeriodEnd: true } } },
+        })) as VerifiedUserRow | null;
+
+        if (
+          !partnerRow ||
+          !partnerRow.isActive ||
+          partnerRow.isSuspended ||
+          partnerRow.allowRandomMatch === false ||
+          partnerRow.isAdult === false
+        ) {
+          continue;
+        }
+
+        const partnerPremium = Boolean(
+          partnerRow.membership &&
+            partnerRow.membership.status === MembershipStatus.ACTIVE &&
+            partnerRow.membership.currentPeriodEnd >= new Date()
+        );
+        const partnerGirlsEligible = await this.isGirlsOnlyEligible(partnerRow);
+
+        // Enforce bidirectional Girls-Only preference verification
+        if (preferences.girlsOnly && (!callerGirlsEligible || !partnerGirlsEligible)) {
+          continue;
+        }
+        if (candidatePrefs.girlsOnly && (!partnerGirlsEligible || !callerGirlsEligible)) {
+          continue;
+        }
+
+        // Score global compatibility cleanly while respecting language/country affinity
+        let score = 0;
+        if (preferences.language && partnerRow.language === preferences.language) {
+          score += 2;
+        }
+        if (preferences.country && partnerRow.country === preferences.country) {
+          score += 1;
+        }
+
+        const scored: ScoredCandidate = {
+          partnerId: candidateId,
+          rawMember,
+          partnerRow,
+          partnerPremium,
+          score,
+        };
+
+        if (lastPartnerId && candidateId === lastPartnerId) {
+          recentFallback.push(scored);
+        } else {
+          nonRecentEligible.push(scored);
         }
       }
 
-      return null; // No match found
+      const candidatePool =
+        nonRecentEligible.length > 0 ? nonRecentEligible : recentFallback;
+      if (candidatePool.length === 0) return null;
+
+      // Sort descending by affinity score, preserving FIFO queue order on ties
+      candidatePool.sort((a, b) => b.score - a.score);
+
+      for (const chosen of candidatePool) {
+        const partnerLock = await this.acquireMatchLock(chosen.partnerId);
+        if (!partnerLock) continue;
+
+        try {
+          // Verify partner still queued and atomically dequeue BOTH peers
+          const removedPartner = await this.redis.zrem(pool, chosen.rawMember);
+          if (removedPartner === 0) continue;
+
+          await Promise.all([
+            this.redis.zrem(pool, userId),
+            this.redis.del(`${MatchingService.QUEUE_META_PREFIX}:${userId}`),
+            this.redis.del(`${MatchingService.QUEUE_META_PREFIX}:${chosen.partnerId}`),
+          ]);
+
+          const session = await this.createSession(userId, chosen.partnerId, isVideo);
+
+          await Promise.all([
+            this.redis.set(`${MatchingService.USER_ACTIVE_PREFIX}:${userId}`, session.id, 'EX', 86400),
+            this.redis.set(
+              `${MatchingService.USER_ACTIVE_PREFIX}:${chosen.partnerId}`,
+              session.id,
+              'EX',
+              86400
+            ),
+            this.redis.set(
+              `${MatchingService.USER_LAST_PARTNER_PREFIX}:${userId}`,
+              chosen.partnerId,
+              'EX',
+              300
+            ),
+            this.redis.set(
+              `${MatchingService.USER_LAST_PARTNER_PREFIX}:${chosen.partnerId}`,
+              userId,
+              'EX',
+              300
+            ),
+          ]);
+
+          const nextStatus = isVideo ? UserStatus.IN_VIDEO_CHAT : UserStatus.IN_TEXT_CHAT;
+          await this.prisma.user.updateMany({
+            where: { id: { in: [userId, chosen.partnerId] } },
+            data: { status: nextStatus },
+          });
+
+          logger.info(
+            { userId, partnerId: chosen.partnerId, sessionId: session.id, isVideo },
+            'Matched two live users cleanly'
+          );
+
+          return {
+            partnerId: chosen.partnerId,
+            partnerProfile: this.toPublicPartner(chosen.partnerRow, chosen.partnerPremium),
+            callerProfile: this.toPublicPartner(caller, callerPremium),
+            sessionId: session.id,
+          };
+        } finally {
+          await this.releaseMatchLock(chosen.partnerId);
+        }
+      }
+
+      return null;
     } finally {
       await this.releaseMatchLock(userId);
     }
   }
 
-  /**
-   * Find candidate in a specific queue key
-   */
-  private async findCandidateInQueue(
-    queueKey: string,
-    userId: string,
-    blockedSet: Set<string>
-  ): Promise<{ partnerId: string; partnerProfile: UserProfile } | null> {
-    // Get all candidates from queue (sorted by timestamp - FIFO)
-    const candidates = await this.redis.zrange(queueKey, 0, -1);
-
-    for (const candidateStr of candidates) {
-      try {
-        const candidate = JSON.parse(candidateStr) as QueueEntry;
-
-        // Skip self
-        if (candidate.userId === userId) continue;
-
-        // Skip blocked users
-        if (blockedSet.has(candidate.userId)) continue;
-
-        // Check if candidate is still available
-        const activeKey = `${MatchingService.USER_ACTIVE_PREFIX}:${candidate.userId}`;
-        const candidateStatus = await this.redis.get(activeKey);
-
-        if (candidateStatus === 'queued') {
-          // Remove from queue atomically
-          const removed = await this.redis.zrem(queueKey, candidateStr);
-          if (removed === 0) continue; // Already taken by another match
-
-          // Get partner profile
-          const partner = await this.prisma.user.findUnique({
-            where: { id: candidate.userId },
-            select: { id: true, username: true, avatarUrl: true, country: true, language: true, isActive: true, isSuspended: true },
-          });
-
-          if (!partner || !partner.isActive || partner.isSuspended) continue;
-
-          return {
-            partnerId: candidate.userId,
-            partnerProfile: {
-              id: partner.id,
-              username: partner.username,
-              avatarUrl: partner.avatarUrl,
-              country: partner.country,
-              language: partner.language,
-              status: UserStatus.ONLINE,
-            },
-          };
-        }
-      } catch (err) {
-        logger.warn({ err, candidateStr }, 'Failed to parse queue entry');
-      }
-    }
-
-    return null;
-  }
-
-  /**
-   * Build queue key from preferences
-   */
-  private buildQueueKey(queueType: 'text' | 'video', prefs: MatchPreferences): string {
-    const country = prefs.country || '*';
-    const language = prefs.language || '*';
-    const prefix = queueType === 'text' ? MatchingService.TEXT_QUEUE_PREFIX : MatchingService.VIDEO_QUEUE_PREFIX;
-    return `${prefix}:${country}:${language}`;
-  }
-
-  /**
-   * Build preference priorities (most specific first)
-   */
-  private buildPreferencePriorities(prefs: MatchPreferences): MatchPreferences[] {
-    return [
-      { country: prefs.country, language: prefs.language },
-      { country: prefs.country, language: undefined },
-      { country: undefined, language: prefs.language },
-      { country: undefined, language: undefined },
-    ];
-  }
-
-  /**
-   * Create session in database
-   */
   private async createSession(userId1: string, userId2: string, isVideo: boolean) {
     if (isVideo) {
       return this.prisma.videoSession.create({
@@ -259,70 +449,78 @@ export class MatchingService {
           status: SessionStatus.CONNECTING,
         },
       });
-    } else {
-      return this.prisma.textSession.create({
-        data: {
-          user1Id: userId1,
-          user2Id: userId2,
-          status: SessionStatus.ACTIVE,
-        },
-      });
     }
+
+    return this.prisma.textSession.create({
+      data: {
+        user1Id: userId1,
+        user2Id: userId2,
+        status: SessionStatus.ACTIVE,
+      },
+    });
   }
 
   /**
-   * End session and update statuses
+   * Terminate a video or text session and free both users cleanly.
    */
-  async endSession(sessionId: string, isVideo: boolean, userId: string): Promise<void> {
+  async endSession(sessionId: string, isVideo: boolean, userId: string): Promise<string | null> {
     const partnerId = await this.getPartnerId(sessionId, isVideo, userId);
 
-    // Update session in database
     if (isVideo) {
-      await this.prisma.videoSession.update({
+      const existing = await this.prisma.videoSession.findUnique({
         where: { id: sessionId },
-        data: {
-          status: SessionStatus.ENDED,
-          endedAt: new Date(),
-        },
+        select: { connectedAt: true, status: true },
       });
+      if (existing && existing.status !== SessionStatus.ENDED) {
+        const duration = existing.connectedAt
+          ? Math.max(0, Math.round((Date.now() - existing.connectedAt.getTime()) / 1000))
+          : null;
+        await this.prisma.videoSession.update({
+          where: { id: sessionId },
+          data: {
+            status: SessionStatus.ENDED,
+            endedAt: new Date(),
+            duration,
+          },
+        });
+      }
     } else {
-      await this.prisma.textSession.update({
-        where: { id: sessionId },
-        data: {
-          status: SessionStatus.ENDED,
-          endedAt: new Date(),
-        },
-      });
+      await this.prisma.textSession
+        .updateMany({
+          where: { id: sessionId, status: { not: SessionStatus.ENDED } },
+          data: { status: SessionStatus.ENDED, endedAt: new Date() },
+        });
     }
 
-    // Clear active status for both users
-    const activeKey1 = `${MatchingService.USER_ACTIVE_PREFIX}:${userId}`;
-    await this.redis.set(activeKey1, 'none', 'EX', 86400);
+    await this.redis.set(`${MatchingService.USER_ACTIVE_PREFIX}:${userId}`, 'none', 'EX', 86400);
 
     if (partnerId) {
-      const activeKey2 = `${MatchingService.USER_ACTIVE_PREFIX}:${partnerId}`;
-      await this.redis.set(activeKey2, 'none', 'EX', 86400);
-
-      // Update user status back to ONLINE
+      await this.redis.set(
+        `${MatchingService.USER_ACTIVE_PREFIX}:${partnerId}`,
+        'none',
+        'EX',
+        86400
+      );
       await this.prisma.user.updateMany({
         where: { id: { in: [userId, partnerId] } },
         data: { status: UserStatus.ONLINE },
       });
     } else {
-      // Update only this user's status
       await this.prisma.user.update({
         where: { id: userId },
         data: { status: UserStatus.ONLINE },
       });
     }
 
-    logger.info({ sessionId, userId, partnerId, isVideo }, 'Session ended');
+    logger.info({ sessionId, userId, partnerId, isVideo }, 'Session ended cleanly');
+    return partnerId;
   }
 
-  /**
-   * Get partner ID from session
-   */
-  private async getPartnerId(sessionId: string, isVideo: boolean, userId: string): Promise<string | null> {
+  private async getPartnerId(
+    sessionId: string,
+    isVideo: boolean,
+    userId: string
+  ): Promise<string | null> {
     if (isVideo) {
       const session = await this.prisma.videoSession.findUnique({
         where: { id: sessionId },
@@ -330,73 +528,67 @@ export class MatchingService {
       });
       if (!session) return null;
       return session.user1Id === userId ? session.user2Id : session.user1Id;
-    } else {
-      const session = await this.prisma.textSession.findUnique({
-        where: { id: sessionId },
-        select: { user1Id: true, user2Id: true },
+    }
+
+    const session = await this.prisma.textSession.findUnique({
+      where: { id: sessionId },
+      select: { user1Id: true, user2Id: true },
+    });
+    if (!session) return null;
+    return session.user1Id === userId ? session.user2Id : session.user1Id;
+  }
+
+  /**
+   * Bidirectional block + immediate termination of any shared active video or text session.
+   */
+  async blockUser(blockerId: string, blockedId: string): Promise<string | null> {
+    await Promise.all([
+      this.redis.sadd(`${MatchingService.USER_BLOCKED_PREFIX}:${blockerId}`, blockedId),
+      this.redis.sadd(`${MatchingService.USER_BLOCKED_BY_PREFIX}:${blockedId}`, blockerId),
+    ]);
+
+    const [sessionId1, sessionId2] = await Promise.all([
+      this.redis.get(`${MatchingService.USER_ACTIVE_PREFIX}:${blockerId}`),
+      this.redis.get(`${MatchingService.USER_ACTIVE_PREFIX}:${blockedId}`),
+    ]);
+
+    if (
+      sessionId1 &&
+      sessionId1 === sessionId2 &&
+      sessionId1 !== 'none' &&
+      sessionId1 !== 'queued'
+    ) {
+      const videoSession = await this.prisma.videoSession?.findUnique?.({
+        where: { id: sessionId1 },
+        select: { id: true },
       });
-      if (!session) return null;
-      return session.user1Id === userId ? session.user2Id : session.user1Id;
+      await this.endSession(sessionId1, Boolean(videoSession), blockerId);
+      return sessionId1;
     }
+
+    return null;
   }
 
-  /**
-   * Add user to blocked set
-   */
-  async blockUser(blockerId: string, blockedId: string): Promise<void> {
-    const blockedKey = `${MatchingService.USER_BLOCKED_PREFIX}:${blockerId}`;
-    await this.redis.sadd(blockedKey, blockedId);
-
-    // If they're currently matched, end the session
-    const activeKey1 = `${MatchingService.USER_ACTIVE_PREFIX}:${blockerId}`;
-    const activeKey2 = `${MatchingService.USER_ACTIVE_PREFIX}:${blockedId}`;
-    const sessionId1 = await this.redis.get(activeKey1);
-    const sessionId2 = await this.redis.get(activeKey2);
-
-    if (sessionId1 && sessionId1 === sessionId2 && sessionId1 !== 'none' && sessionId1 !== 'queued') {
-      // They're in a session together - end it
-      await this.endSession(sessionId1, false, blockerId); // Need to determine video/text
-    }
-  }
-
-  /**
-   * Remove user from blocked set
-   */
   async unblockUser(blockerId: string, blockedId: string): Promise<void> {
-    const blockedKey = `${MatchingService.USER_BLOCKED_PREFIX}:${blockerId}`;
-    await this.redis.srem(blockedKey, blockedId);
+    await Promise.all([
+      this.redis.srem(`${MatchingService.USER_BLOCKED_PREFIX}:${blockerId}`, blockedId),
+      this.redis.srem(`${MatchingService.USER_BLOCKED_BY_PREFIX}:${blockedId}`, blockerId),
+    ]);
   }
 
-  /**
-   * Check if user is in queue
-   */
   async isInQueue(userId: string): Promise<boolean> {
-    const activeKey = `${MatchingService.USER_ACTIVE_PREFIX}:${userId}`;
-    const status = await this.redis.get(activeKey);
+    const status = await this.redis.get(`${MatchingService.USER_ACTIVE_PREFIX}:${userId}`);
     return status === 'queued';
   }
 
-  /**
-   * Get queue stats for monitoring
-   */
   async getQueueStats(): Promise<Record<string, number>> {
-    const patterns = [
-      `${MatchingService.TEXT_QUEUE_PREFIX}:*`,
-      `${MatchingService.VIDEO_QUEUE_PREFIX}:*`,
-    ];
-
-    const stats: Record<string, number> = {};
-
-    for (const pattern of patterns) {
-      const keys = await this.redis.keys(pattern);
-      for (const key of keys) {
-        const count = await this.redis.zcard(key);
-        if (count > 0) {
-          stats[key] = count;
-        }
-      }
-    }
-
-    return stats;
+    const [textCount, videoCount] = await Promise.all([
+      this.redis.zcard(MatchingService.TEXT_QUEUE_POOL),
+      this.redis.zcard(MatchingService.VIDEO_QUEUE_POOL),
+    ]);
+    return {
+      textQueue: textCount,
+      videoQueue: videoCount,
+    };
   }
 }

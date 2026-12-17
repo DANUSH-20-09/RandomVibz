@@ -1,197 +1,106 @@
-# Random Vibz
+# RandomVibz (`randomvibz.com`)
 
-Global random one-to-one text and video chat website.
+Global random one-to-one video calling and real-time text chat platform built with React, Fastify, PostgreSQL (Prisma), Redis, WebSockets, and WebRTC.
 
-## 🚀 Quick Start
+## Architecture & Core Features
+
+- **Design System**: Light Cement Grey (`#E5E5E3`), Warm Cream (`#F4F1EB`), Pure White (`#FFFFFF`), and Soft Royal Lavender (`#8B75D7`) 3D glassmorphism across all pages (`desktop`, `tablet`, `Android Chrome`, `iPhone Safari`), with lazy Three.js glass accents limited strictly to Landing & Matching screens.
+- **Google-Only Authentication & 18+ Onboarding**: Google Identity Services OAuth verification (`/api/auth/google`), duplicate account linking protection, refresh token rotation, HttpOnly cookies, short-lived WebSocket tickets, and strict 18+ age verification (`/api/auth/onboarding`).
+- **Mode-Isolated Random Matching**: Strictly separated Video and Text matching queues in Redis (`queue:video:pool` / `queue:text:pool`) with atomic dequeue of both matched peers, bidirectional block checks, anti-rematch recent-partner filtering, instant `Next`, and optional verified Girls-Only matching entitlement.
+- **WebRTC Video & Isolated Text Chat**: Native `RTCPeerConnection` with backend STUN/TURN credentials (`/api/webrtc/turn`), explicit initiator offer coordination (zero glare), ICE restart recovery, device selection, mute/camera toggles, isolated real-time text chat, and permanent exclusion of screen sharing, file sharing, and website screenshot tools.
+- **Single Membership Plan & Payments**: Configurable `RandomVibz Plus` plan via Stripe (global USD) and optional Razorpay (INR), strictly verified on the backend (`/api/payments/verify` + signed webhooks) alongside Subscription Management (`/subscription`) and Admin Console (`/admin`).
+
+## Project Structure
+
+```
+RandomVibzmain/
+├── frontend/          # React 18, TypeScript, Vite, Tailwind CSS, Framer Motion, Three.js
+├── backend/           # Node.js 20 ESM, Fastify 4, Prisma ORM, Redis Pub/Sub, ws, Stripe, Razorpay
+├── shared/            # @randomvibz/shared TypeScript types & Zod schemas
+├── scripts/           # Local dev Postgres (PGlite) + Redis TCP runner
+├── infra/             # Google Cloud Terraform configuration
+└── cloudbuild.*.yaml  # Cloud Build CI/CD pipelines
+```
+
+## Quick Start
+
+### 1. Install Dependencies & Build
 
 ```bash
-# Install dependencies
-npm install
-
-# Start development servers
-npm run dev
-```
-
-- Frontend: http://localhost:5173
-- Backend API: http://localhost:3000
-- WebSocket: ws://localhost:3000/ws
-
-## 🏗️ Project Structure
-
-```
-randomvibz/
-├── frontend/          # React + TypeScript + Vite + Tailwind
-├── backend/           # Node.js + Fastify + TypeScript + Prisma
-├── shared/            # Shared types, schemas, utilities
-├── infra/             # Terraform for GCP infrastructure
-├── docs/              # Architecture, deployment guides
-└── cloudbuild.*.yaml  # CI/CD configurations
-```
-
-## 🛠️ Tech Stack
-
-| Layer | Technology |
-|-------|------------|
-| Frontend | React 18, TypeScript, Vite, Tailwind CSS, Zustand, TanStack Query |
-| Backend | Node.js 20, Fastify, TypeScript, Prisma ORM |
-| Database | PostgreSQL (Cloud SQL) |
-| Cache | Redis (Memorystore) |
-| Real-time | WebSocket (ws), WebRTC |
-| Auth | JWT + bcrypt + Google OAuth 2.0 |
-| Deploy | Docker, Cloud Run, Cloud Build, Terraform |
-| Media | WebRTC + coturn (TURN/STUN) |
-
-## ✨ Features
-
-- **Random Text Chat** - Instant anonymous messaging
-- **Random Video Chat** - WebRTC peer-to-peer video calls
-- **Country/Language Preferences** - Filter matches by location
-- **Safety Tools** - Report, block, skip/next
-- **18+ Verification** - Age gate at registration
-- **Admin Dashboard** - Moderation, analytics, user management
-- **Responsive Design** - Dark theme with neon accents
-- **Global Scale** - Cloud Run autoscaling, Cloud CDN
-
-## 📦 Development
-
-### Prerequisites
-
-- Node.js 20+
-- Docker & Docker Compose
-- PostgreSQL (or use Docker)
-- Redis (or use Docker)
-
-### Local Development with Docker
-
-```bash
-# Start all services
-docker-compose -f docker-compose.dev.yml up -d
-
-# Run migrations
-cd backend && npx prisma migrate dev
-
-# Seed database (optional)
-npm run db:seed
-```
-
-### Manual Setup
-
-```bash
-# 1. Start PostgreSQL & Redis
-docker run -d --name postgres -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:15
-docker run -d --name redis -p 6379:6379 redis:7
-
-# 2. Configure environment
-cp backend/.env.example backend/.env
-# Edit backend/.env with your credentials
-
-# 3. Install & build
 npm install
 npm run db:generate
-npm run db:push
+npm run build
+```
 
-# 4. Start dev servers
+### 2. Run With Local PostgreSQL & Redis (or Docker)
+
+Using Docker Compose:
+```bash
+docker compose -f docker-compose.dev.yml up -d
+cd backend && npx prisma migrate deploy
 npm run dev
 ```
 
-## 🚀 Deployment
-
-See [DEPLOYMENT.md](docs/DEPLOYMENT.md) for full production deployment guide.
-
-### Quick Deploy to GCP
-
+Or without Docker installed locally (uses local PGlite PostgreSQL + RESP2 Redis TCP servers):
 ```bash
-# 1. Set up project
-export PROJECT_ID="your-project"
-gcloud config set project $PROJECT_ID
+# Terminal 1: Start local Postgres (:5432) & Redis (:6379)
+npm run dev:local-infra
 
-# 2. Deploy infrastructure
-cd infra
-terraform init
-terraform apply -var-file="environments/prod/terraform.tfvars"
-
-# 3. Push to GitHub (triggers Cloud Build)
-git push origin main
+# Terminal 2: Start Backend (:3000) & Frontend (:5173)
+npm run dev
 ```
 
-## 🔐 Environment Variables
+## Required Environment Variables
 
-### Backend (`.env`)
+### Backend (`backend/.env`)
 
 ```env
 NODE_ENV=development
 PORT=3000
 HOST=0.0.0.0
 
-DATABASE_URL=postgresql://user:pass@localhost:5432/randomvibz
-REDIS_URL=redis://localhost:6379
+DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/randomvibz?sslmode=disable&pgbouncer=true&connection_limit=1
+REDIS_URL=redis://127.0.0.1:6379
 
 JWT_SECRET=your-super-secret-jwt-key-min-32-chars
 JWT_ACCESS_EXPIRY=15m
 JWT_REFRESH_EXPIRY=7d
 
-GOOGLE_CLIENT_ID=your-google-client-id
+# Google OAuth (required for live Continue with Google sign-in)
+GOOGLE_CLIENT_ID=your-google-client-id.apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=your-google-client-secret
 
-GCS_BUCKET=your-bucket
-GCS_PROJECT_ID=your-project
+# Payment Gateways (optional in dev; required for live checkouts)
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+RAZORPAY_KEY_ID=rzp_test_...
+RAZORPAY_KEY_SECRET=...
+RAZORPAY_WEBHOOK_SECRET=...
 
+# WebRTC STUN / TURN
 TURN_URLS=stun:stun.l.google.com:19302
-TURN_USERNAME=turnuser
-TURN_CREDENTIAL=turnpass
+TURN_CREDENTIAL=turn-hmac-secret
 
 FRONTEND_URL=http://localhost:5173
-
 RATE_LIMIT_MAX=100
 RATE_LIMIT_WINDOW=1 minute
-
-LOG_LEVEL=debug
+LOG_LEVEL=info
 ```
 
-### Frontend (`.env`)
-
-```env
-VITE_API_URL=http://localhost:3000
-VITE_WS_URL=ws://localhost:3000
-```
-
-## 📚 Documentation
-
-- [Architecture](docs/ARCHITECTURE.md) - System design, database schema, WebRTC signaling
-- [Deployment](docs/DEPLOYMENT.md) - Production deployment guide
-- [Security](docs/SECURITY.md) - Security checklist and practices
-
-## 🧪 Testing
+## Verification & Testing
 
 ```bash
-# Run all tests
-npm test
+# Static checks & production build
+npm run lint
+npm run build
 
-# Frontend tests
-cd frontend && npm test
+# Workspace unit tests (frontend, backend, shared)
+npm run test
 
-# Backend tests
-cd backend && npm test
+# Live full-stack E2E integration tests (real PostgreSQL, TCP Redis, Fastify & WebSockets)
+npm run test:e2e
 ```
 
-## 📄 License
+## Staging & GCP Deployment (`infra/`)
 
-MIT License - see LICENSE file for details.
-
-## 🤝 Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Run tests and linting
-5. Submit a pull request
-
-## 📞 Support
-
-- Email: support@randomvibz.com
-- Safety: safety@randomvibz.com
-- Security: security@randomvibz.com
-
----
-
-Built with ❤️ for global connections
+Terraform definitions in `infra/main.tf` configure Cloud Run v2, Cloud SQL Postgres, Memorystore Redis, Secret Manager, `coturn` (`use-auth-secret`), and HTTPS Global Load Balancer routing for `randomvibz.com`. Review variables in `infra/environments/staging/terraform.tfvars` and `infra/environments/prod/terraform.tfvars` before running `terraform plan` / `apply`.

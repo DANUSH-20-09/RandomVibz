@@ -1,140 +1,172 @@
 import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import {
+  Video,
+  MessageSquare,
+  Globe,
+  Users,
+  Sparkles,
+  Settings,
+  Compass,
+  Crown,
+} from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
+import { GlassCard, GlassBadge, PageTransition } from '../components/ui';
+
+interface UserStatsData {
+  textChats: number;
+  videoCalls: number;
+  uniqueConnections: number;
+  countriesMet: number;
+  blockedUsers: number;
+}
 
 export function DashboardPage() {
   const { user } = useAuth();
 
-  const stats = [
-    { label: 'Text Chats', value: '0', icon: 'chat', color: 'primary' },
-    { label: 'Video Calls', value: '0', icon: 'video', color: 'pink' },
-    { label: 'Countries', value: '0', icon: 'globe', color: 'blue' },
-    { label: 'Friends Made', value: '0', icon: 'users', color: 'green' },
+  const { data: stats } = useQuery<UserStatsData>({
+    queryKey: ['user', 'stats'],
+    queryFn: async () => {
+      const res = await fetch('/api/user/stats', { credentials: 'include' });
+      const json = await res.json();
+      if (!json.success) throw new Error('Failed to load stats');
+      return json.data;
+    },
+  });
+
+  const statCards = [
+    { label: 'Video Calls', value: stats?.videoCalls ?? 0, icon: Video },
+    { label: 'Text Chats', value: stats?.textChats ?? 0, icon: MessageSquare },
+    { label: 'Unique Matches', value: stats?.uniqueConnections ?? 0, icon: Users },
+    { label: 'Countries Met', value: stats?.countriesMet ?? 0, icon: Globe },
   ];
 
-  const quickActions = [
-    { label: 'Start Text Chat', path: '/chat/text', icon: 'chat', color: 'from-primary-600 to-primary-500', description: 'Random text conversation' },
-    { label: 'Start Video Chat', path: '/chat/video', icon: 'video', color: 'from-pink-600 to-pink-500', description: 'Face-to-face video call' },
-    { label: 'Explore Users', path: '/explore', icon: 'globe', color: 'from-blue-600 to-blue-500', description: 'Browse online users' },
-    { label: 'Settings', path: '/settings', icon: 'settings', color: 'from-gray-600 to-gray-500', description: 'Manage your preferences' },
+  const actions = [
+    {
+      label: 'Select Chat Mode',
+      description: 'Pick Video or Text matching queues',
+      to: '/match',
+      icon: Compass,
+    },
+    {
+      label: 'Video Chat',
+      description: 'One-to-one WebRTC camera call',
+      to: '/chat/video',
+      icon: Video,
+    },
+    {
+      label: 'Text Chat',
+      description: 'Isolated real-time messaging',
+      to: '/chat/text',
+      icon: MessageSquare,
+    },
+    {
+      label: 'Settings & Safety',
+      description: 'Privacy toggles & blocked users',
+      to: '/settings',
+      icon: Settings,
+    },
   ];
 
   return (
-    <div className="space-y-8">
-      {/* Welcome Header */}
-      <div className="card-hover p-6 md:p-8">
+    <PageTransition className="space-y-8">
+      {/* Header Card */}
+      <GlassCard variant="elevated" padding="lg">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-6">
-          <div>
-            <h1 className="font-display text-3xl font-bold mb-2">
-              Welcome back, <span className="text-gradient">{user?.username}</span>!
-            </h1>
-            <p className="text-dark-100">Ready to make new connections today?</p>
-          </div>
-          <div className="flex gap-3">
-            <Link to="/chat/text" className="btn-primary">
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-              </svg>
-              Text Chat
-            </Link>
-            <Link to="/chat/video" className="btn bg-gradient-to-r from-pink-600 to-pink-500 text-white px-6 py-3 shadow-neon-pink hover:shadow-neon-purple">
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-              </svg>
-              Video Chat
-            </Link>
-          </div>
-        </div>
-      </div>
-
-      {/* Stats Grid */}
-      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {stats.map((stat) => (
-          <div key={stat.label} className="card-hover p-6 text-center">
-            <div className={`w-14 h-14 mx-auto mb-4 rounded-xl bg-gradient-to-br from-${stat.color}-500/20 to-${stat.color === 'primary' ? 'pink' : stat.color}-500/20 flex items-center justify-center`}>
-              {stat.icon === 'chat' && (
-                <svg className={`w-7 h-7 text-${stat.color}-400`} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-                </svg>
-              )}
-              {stat.icon === 'video' && (
-                <svg className={`w-7 h-7 text-${stat.color}-400`} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                </svg>
-              )}
-              {stat.icon === 'globe' && (
-                <svg className={`w-7 h-7 text-${stat.color}-400`} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
-                </svg>
-              )}
-              {stat.icon === 'users' && (
-                <svg className={`w-7 h-7 text-${stat.color}-400`} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
-                </svg>
-              )}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <GlassBadge tone={user?.isPremium ? 'accent' : 'cream'}>
+                {user?.isPremium ? (
+                  <span className="inline-flex items-center gap-1">
+                    <Crown className="w-3.5 h-3.5" /> RandomVibz Plus Member
+                  </span>
+                ) : (
+                  'Standard Verified Account'
+                )}
+              </GlassBadge>
+              <span className="text-xs text-ink-secondary">@{user?.username}</span>
             </div>
-            <p className="font-display text-3xl font-bold mb-1">{stat.value}</p>
-            <p className="text-dark-100 text-sm">{stat.label}</p>
+            <h1 className="font-display text-3xl font-bold text-ink">
+              Welcome back, {user?.displayName || user?.username}
+            </h1>
+            <p className="text-sm text-ink-secondary">
+              Launch a live one-to-one video call, jump into real-time text chat, or manage your preferences.
+            </p>
           </div>
-        ))}
+
+          <div className="flex flex-wrap gap-3">
+            <Link to="/chat/video" className="btn-primary px-5 py-3 text-sm">
+              <Video className="w-4 h-4" />
+              <span>Start Video Chat</span>
+            </Link>
+            <Link to="/chat/text" className="btn-secondary px-5 py-3 text-sm">
+              <MessageSquare className="w-4 h-4 text-accent-600" />
+              <span>Start Text Chat</span>
+            </Link>
+          </div>
+        </div>
+      </GlassCard>
+
+      {/* Real Aggregated Statistics */}
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {statCards.map((item) => {
+          const Icon = item.icon;
+          return (
+            <GlassCard key={item.label} variant="default" interactive padding="md" className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-ink-secondary">{item.label}</span>
+                <span className="w-9 h-9 rounded-xl bg-accent-50 border border-accent-200/80 flex items-center justify-center">
+                  <Icon className="w-4 h-4 text-accent-600" />
+                </span>
+              </div>
+              <p className="font-display text-3xl font-bold text-ink">{item.value}</p>
+            </GlassCard>
+          );
+        })}
       </div>
 
-      {/* Quick Actions */}
-      <section>
-        <h2 className="font-display text-2xl font-bold mb-6">Quick Actions</h2>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {quickActions.map((action) => (
-            <Link
-              key={action.label}
-              to={action.path}
-              className="card-hover p-6 group"
-            >
-              <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${action.color} flex items-center justify-center mb-4 group-hover:scale-110 transition-transform duration-300`}>
-                {action.icon === 'chat' && (
-                  <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-                  </svg>
-                )}
-                {action.icon === 'video' && (
-                  <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                  </svg>
-                )}
-                {action.icon === 'globe' && (
-                  <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
-                  </svg>
-                )}
-                {action.icon === 'settings' && (
-                  <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                  </svg>
-                )}
-              </div>
-              <h3 className="font-semibold mb-1">{action.label}</h3>
-              <p className="text-dark-100 text-sm">{action.description}</p>
-            </Link>
-          ))}
+      {/* Quick Launch & Membership */}
+      <div className="grid lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-8 grid sm:grid-cols-2 gap-4">
+          {actions.map((action) => {
+            const Icon = action.icon;
+            return (
+              <Link key={action.to} to={action.to} className="block group">
+                <GlassCard variant="cream" interactive padding="md" className="h-full space-y-2.5">
+                  <div className="w-10 h-10 rounded-2xl bg-white border border-border shadow-glass-sm flex items-center justify-center group-hover:border-accent-300 transition-colors">
+                    <Icon className="w-5 h-5 text-accent-600" />
+                  </div>
+                  <h2 className="font-display text-lg font-semibold text-ink">{action.label}</h2>
+                  <p className="text-xs text-ink-secondary">{action.description}</p>
+                </GlassCard>
+              </Link>
+            );
+          })}
         </div>
-      </section>
 
-      {/* Recent Activity Placeholder */}
-      <section>
-        <div className="flex items-center justify-between mb-6">
-          <h2 className="font-display text-2xl font-bold">Recent Activity</h2>
-          <Link to="/explore" className="text-primary-400 hover:text-primary-300 text-sm font-medium">View all</Link>
-        </div>
-        <div className="card p-8 text-center">
-          <svg className="w-16 h-16 mx-auto mb-4 text-dark-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          <h3 className="font-semibold text-lg mb-2">No activity yet</h3>
-          <p className="text-dark-100 mb-6">Start your first chat to see your activity here</p>
-          <Link to="/chat/text" className="btn-primary inline-flex">
-            Start Chatting
+        <GlassCard variant="elevated" padding="lg" className="lg:col-span-4 flex flex-col justify-between space-y-5">
+          <div className="space-y-3">
+            <GlassBadge tone="accent">
+              <Sparkles className="w-3.5 h-3.5" />
+              Membership
+            </GlassBadge>
+            <h2 className="font-display text-xl font-bold text-ink">
+              {user?.isPremium ? 'Active Subscription' : 'Upgrade to RandomVibz Plus'}
+            </h2>
+            <p className="text-xs text-ink-secondary leading-relaxed">
+              {user?.isPremium
+                ? 'Manage renewal schedule, payment history, or verified Girls-Only matching filter settings.'
+                : 'Unlock a verified profile badge, enhanced video quality where supported, and verified Girls-Only matching preference.'}
+            </p>
+          </div>
+          <Link
+            to={user?.isPremium ? '/subscription' : '/membership'}
+            className="btn-secondary w-full py-2.5 text-sm"
+          >
+            {user?.isPremium ? 'Manage Subscription' : 'Explore Membership'}
           </Link>
-        </div>
-      </section>
-    </div>
+        </GlassCard>
+      </div>
+    </PageTransition>
   );
 }

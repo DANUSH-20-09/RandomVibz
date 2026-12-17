@@ -13,9 +13,11 @@ WORKDIR /app
 # ============================================
 FROM base AS deps
 
-# Copy package files
+# Copy workspace package manifests from monorepo root
 COPY package.json package-lock.json* ./
-COPY ../shared/package.json ../shared/package.json
+COPY frontend/package.json ./frontend/package.json
+COPY shared/package.json ./shared/package.json
+COPY backend/package.json ./backend/package.json
 
 # Install dependencies
 RUN npm ci --workspace=frontend --workspace=shared --ignore-scripts
@@ -29,13 +31,14 @@ WORKDIR /app
 
 # Copy dependencies from deps stage
 COPY --from=deps /app/node_modules ./node_modules
-COPY --from=deps /app/shared/node_modules ./shared/node_modules
 
 # Copy source code
+COPY package.json ./
 COPY frontend/ ./frontend/
 COPY shared/ ./shared/
 
-# Build frontend
+# Build shared types first, then frontend bundle
+RUN npm run build --workspace=shared
 WORKDIR /app/frontend
 RUN npm run build
 

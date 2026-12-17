@@ -1,5 +1,17 @@
-import { useState, useEffect } from 'react';
-import { useAuth } from '../hooks/useAuth';
+import { useState, useEffect, FormEvent, useCallback } from 'react';
+import {
+  Users,
+  Video,
+  MessageSquare,
+  Flag,
+  Crown,
+  Activity,
+  DollarSign,
+  Ban,
+  Search,
+  Check,
+} from 'lucide-react';
+import { GlassCard, GlassBadge, GlassButton, LoadingView, PageTransition } from '../components/ui';
 
 interface AdminStats {
   totalUsers: number;
@@ -8,23 +20,26 @@ interface AdminStats {
   activeVideoSessions: number;
   pendingReports: number;
   suspendedUsers: number;
+  activeMemberships: number;
+  totalBlocks: number;
+  revenueCentsUsd: number;
+  revenuePaiseInr: number;
 }
 
-interface Report {
+interface AdminReport {
   id: string;
   reason: string;
   description: string | null;
   status: string;
   createdAt: string;
   reporter: { id: string; username: string };
-  reported: { id: string; username: string };
+  reported: { id: string; username: string; isSuspended: boolean };
 }
 
-interface UserAdmin {
+interface AdminUser {
   id: string;
   email: string;
   username: string;
-  avatarUrl: string | null;
   country: string | null;
   status: string;
   role: string;
@@ -32,442 +47,438 @@ interface UserAdmin {
   createdAt: string;
 }
 
+interface AdminTabConfig {
+  name: string;
+  description: string;
+  priceCentsUsd: number;
+  pricePaiseInr: number;
+  billingIntervalDays: number;
+  girlsOnlyEnabled: boolean;
+  enhancedVideoEnabled: boolean;
+  premiumBadgeEnabled: boolean;
+}
+
 export function AdminPage() {
-  const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'reports' | 'users'>('dashboard');
+  const [tab, setTab] = useState<'overview' | 'reports' | 'users' | 'billing' | 'logs'>('overview');
   const [stats, setStats] = useState<AdminStats | null>(null);
-  const [reports, setReports] = useState<Report[]>([]);
-  const [users, setUsers] = useState<UserAdmin[]>([]);
+  const [reports, setReports] = useState<AdminReport[]>([]);
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [userSearch, setUserSearch] = useState('');
+  const [blocks, setBlocks] = useState<Array<{ id: string; blocker: { username: string }; blocked: { username: string }; createdAt: string }>>([]);
+  const [logsData, setLogsData] = useState<{
+    health?: { database: string; redis: string; uptimeSeconds: number; memoryRssMb: number };
+    logs: Array<{ id: string; level: string; source: string; message: string; createdAt: string }>;
+  }>({ logs: [] });
+  const [planForm, setPlanForm] = useState<AdminTabConfig>({
+    name: 'RandomVibz Plus',
+    description: '',
+    priceCentsUsd: 999,
+    pricePaiseInr: 79900,
+    billingIntervalDays: 30,
+    girlsOnlyEnabled: true,
+    enhancedVideoEnabled: true,
+    premiumBadgeEnabled: true,
+  });
+  const [transactions, setTransactions] = useState<Array<{ id: string; provider: string; amountCents: number; currency: string; status: string; user: { username: string } }>>([]);
   const [loading, setLoading] = useState(true);
-  const [reportsLoading, setReportsLoading] = useState(false);
-  const [usersLoading, setUsersLoading] = useState(false);
-  const [selectedReport, setSelectedReport] = useState<Report | null>(null);
+  const [feedback, setFeedback] = useState('');
 
-  const tabs = [
-    { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
-    { id: 'reports', label: 'Reports', icon: 'flag' },
-    { id: 'users', label: 'Users', icon: 'users' },
-  ];
+  const loadStats = useCallback(async () => {
+    const res = await fetch('/api/admin/stats', { credentials: 'include' });
+    const json = await res.json();
+    if (json.success) setStats(json.data);
+    setLoading(false);
+  }, []);
 
-  useEffect(() => {
-    fetchStats();
+  const loadReports = useCallback(async () => {
+    const res = await fetch('/api/admin/reports', { credentials: 'include' });
+    const json = await res.json();
+    if (json.success) setReports(json.data.reports);
+  }, []);
+
+  const loadUsers = useCallback(async (q = '') => {
+    const res = await fetch(`/api/admin/users?search=${encodeURIComponent(q)}`, { credentials: 'include' });
+    const json = await res.json();
+    if (json.success) setUsers(json.data.users);
   }, []);
 
   useEffect(() => {
-    if (activeTab === 'reports') fetchReports();
-    if (activeTab === 'users') fetchUsers();
-  }, [activeTab]);
-
-  const fetchStats = async () => {
-    try {
-      const res = await fetch('/api/admin/stats', { credentials: 'include' });
-      const data = await res.json();
-      if (data.success) setStats(data.data);
-    } catch (err) {
-      console.error('Failed to fetch stats:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchReports = async () => {
-    setReportsLoading(true);
-    try {
-      const res = await fetch('/api/admin/reports', { credentials: 'include' });
-      const data = await res.json();
-      if (data.success) setReports(data.data.reports);
-    } catch (err) {
-      console.error('Failed to fetch reports:', err);
-    } finally {
-      setReportsLoading(false);
-    }
-  };
-
-  const fetchUsers = async () => {
-    setUsersLoading(true);
-    try {
-      const res = await fetch('/api/admin/users', { credentials: 'include' });
-      const data = await res.json();
-      if (data.success) setUsers(data.data.users);
-    } catch (err) {
-      console.error('Failed to fetch users:', err);
-    } finally {
-      setUsersLoading(false);
-    }
-  };
-
-  const handleResolveReport = async (reportId: string, status: 'REVIEWED' | 'RESOLVED' | 'DISMISSED', action?: 'suspend' | 'ban' | 'warn') => {
-    try {
-      const res = await fetch(`/api/admin/reports/${reportId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ status, action }),
+    let active = true;
+    fetch('/api/admin/stats', { credentials: 'include' })
+      .then((res) => res.json())
+      .then((json) => {
+        if (!active) return;
+        if (json.success) setStats(json.data);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (active) setLoading(false);
       });
-      const data = await res.json();
-      if (data.success) {
-        fetchReports();
-        fetchStats();
-        setSelectedReport(null);
-      }
-    } catch (err) {
-      console.error('Failed to resolve report:', err);
-    }
-  };
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const handleSuspendUser = async (userId: string, suspended: boolean, reason?: string) => {
-    try {
-      const res = await fetch(`/api/admin/users/${userId}/suspend`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ suspended, reason }),
+  useEffect(() => {
+    let active = true;
+    if (tab === 'reports') {
+      fetch('/api/admin/reports', { credentials: 'include' })
+        .then((res) => res.json())
+        .then((json) => {
+          if (active && json.success) setReports(json.data.reports);
+        });
+    } else if (tab === 'users') {
+      fetch(`/api/admin/users?search=${encodeURIComponent(userSearch)}`, { credentials: 'include' })
+        .then((res) => res.json())
+        .then((json) => {
+          if (active && json.success) setUsers(json.data.users);
+        });
+    } else if (tab === 'billing') {
+      Promise.all([
+        fetch('/api/admin/membership-config', { credentials: 'include' }).then((r) => r.json()),
+        fetch('/api/admin/memberships', { credentials: 'include' }).then((r) => r.json()),
+      ]).then(([cfgJson, memJson]) => {
+        if (!active) return;
+        if (cfgJson.success && cfgJson.data?.config) setPlanForm(cfgJson.data.config);
+        if (memJson.success) setTransactions(memJson.data.transactions || []);
       });
-      const data = await res.json();
-      if (data.success) {
-        fetchUsers();
-        fetchStats();
-      }
-    } catch (err) {
-      console.error('Failed to suspend user:', err);
+    } else if (tab === 'logs') {
+      Promise.all([
+        fetch('/api/admin/logs', { credentials: 'include' }).then((r) => r.json()),
+        fetch('/api/admin/blocks', { credentials: 'include' }).then((r) => r.json()),
+      ]).then(([logJson, blkJson]) => {
+        if (!active) return;
+        if (logJson.success) setLogsData(logJson.data);
+        if (blkJson.success) setBlocks(blkJson.data.blocks || []);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [tab, userSearch]);
+
+  const handleResolveReport = async (id: string, status: 'RESOLVED' | 'DISMISSED', action?: 'suspend' | 'warn') => {
+    await fetch(`/api/admin/reports/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ status, action }),
+    });
+    setFeedback(`Report updated (${status}).`);
+    await Promise.all([loadReports(), loadStats()]);
+  };
+
+  const handleSuspendUser = async (id: string, suspended: boolean) => {
+    await fetch(`/api/admin/users/${id}/suspend`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ suspended, reason: suspended ? 'ADMIN_REVIEW' : undefined }),
+    });
+    setFeedback(`User ${suspended ? 'suspended' : 'restored'}.`);
+    await Promise.all([loadUsers(userSearch), loadStats()]);
+  };
+
+  const handleSavePricing = async (e: FormEvent) => {
+    e.preventDefault();
+    setFeedback('');
+    const res = await fetch('/api/admin/membership-config', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        name: planForm.name,
+        description: planForm.description,
+        priceCentsUsd: Number(planForm.priceCentsUsd),
+        pricePaiseInr: Number(planForm.pricePaiseInr),
+        billingIntervalDays: Number(planForm.billingIntervalDays),
+        girlsOnlyEnabled: planForm.girlsOnlyEnabled,
+        enhancedVideoEnabled: planForm.enhancedVideoEnabled,
+        premiumBadgeEnabled: planForm.premiumBadgeEnabled,
+      }),
+    });
+    if (res.ok) {
+      setFeedback('Membership pricing & entitlements updated.');
     }
   };
 
-  const formatDate = (dateStr: string) => {
-    return new Date(dateStr).toLocaleString();
-  };
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'ONLINE': return 'text-green-400';
-      case 'IN_TEXT_CHAT': return 'text-primary-400';
-      case 'IN_VIDEO_CHAT': return 'text-pink-400';
-      case 'PENDING': return 'text-yellow-400';
-      case 'REVIEWED': return 'text-blue-400';
-      case 'RESOLVED': return 'text-green-400';
-      case 'DISMISSED': return 'text-gray-400';
-      default: return 'text-dark-100';
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-dark-500">
-        <div className="animate-spin-slow text-primary-400">
-          <svg className="w-12 h-12 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-          </svg>
-        </div>
-      </div>
-    );
-  }
+  if (loading) return <LoadingView label="Loading admin console…" />;
 
   return (
-    <div className="max-w-7xl mx-auto space-y-8">
-      {/* Header */}
-      <div className="flex items-center justify-between">
+    <PageTransition className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-3xl font-bold">Admin Dashboard</h1>
-          <p className="text-dark-100">Welcome, {user?.username} ({user?.role})</p>
+          <h1 className="font-display text-3xl font-bold text-ink">Admin Console</h1>
+          <p className="text-sm text-ink-secondary">
+            Real-time platform telemetry, moderation queue, membership pricing, and system health.
+          </p>
         </div>
+        <GlassBadge tone="accent" dot>
+          Authorized Staff Only
+        </GlassBadge>
       </div>
 
-      {/* Tab Navigation */}
-      <div className="card p-1">
-        <div className="flex gap-1" role="tablist">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 ${
-                activeTab === tab.id
-                  ? 'bg-gradient-to-r from-primary-500/20 to-pink-500/20 text-primary-400 shadow-neon-purple'
-                  : 'text-dark-100 hover:text-white hover:bg-white/5'
-              }`}
-              role="tab"
-              aria-selected={activeTab === tab.id}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Dashboard Tab */}
-      {activeTab === 'dashboard' && stats && (
-        <div className="space-y-8">
-          {/* Stats Grid */}
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-            <StatCard label="Total Users" value={stats.totalUsers.toLocaleString()} icon="users" color="primary" />
-            <StatCard label="Active Now" value={stats.activeUsers.toLocaleString()} icon="activity" color="green" />
-            <StatCard label="Text Chats" value={stats.activeTextSessions.toLocaleString()} icon="message" color="primary" />
-            <StatCard label="Video Calls" value={stats.activeVideoSessions.toLocaleString()} icon="video" color="pink" />
-            <StatCard label="Pending Reports" value={stats.pendingReports.toLocaleString()} icon="flag" color="yellow" />
-            <StatCard label="Suspended" value={stats.suspendedUsers.toLocaleString()} icon="ban" color="red" />
-          </div>
-
-          {/* Quick Actions */}
-          <div className="card p-6">
-            <h2 className="font-display text-xl font-bold mb-4">Quick Actions</h2>
-            <div className="flex flex-wrap gap-3">
-              <button onClick={() => setActiveTab('reports')} className="btn-primary">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                </svg>
-                Review Reports ({stats.pendingReports})
-              </button>
-              <button onClick={() => setActiveTab('users')} className="btn-secondary">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
-                </svg>
-                Manage Users
-              </button>
-            </div>
-          </div>
+      {feedback && (
+        <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+          <Check className="w-4 h-4" />
+          <span>{feedback}</span>
         </div>
       )}
 
-      {/* Reports Tab */}
-      {activeTab === 'reports' && (
-        <div className="space-y-6">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-2xl font-bold">User Reports</h2>
-            <span className="text-dark-100">{reports.length} reports</span>
-          </div>
+      {/* Navigation Tabs */}
+      <GlassCard variant="default" padding="none" className="p-1.5">
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            { id: 'overview', label: 'Overview' },
+            { id: 'reports', label: `Reports (${stats?.pendingReports ?? 0})` },
+            { id: 'users', label: 'Users' },
+            { id: 'billing', label: 'Membership & Pricing' },
+            { id: 'logs', label: 'Blocks & System Health' },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id as typeof tab)}
+              className={`px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-medium transition-all ${
+                tab === t.id
+                  ? 'bg-white text-ink shadow-glass-sm border border-border'
+                  : 'text-ink-secondary hover:text-ink hover:bg-white/60'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </GlassCard>
 
-          {reportsLoading ? (
-            <div className="card p-8 text-center">
-              <svg className="w-8 h-8 mx-auto animate-spin text-primary-400" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-              </svg>
-            </div>
-          ) : reports.length === 0 ? (
-            <div className="card p-12 text-center">
-              <svg className="w-16 h-16 mx-auto mb-4 text-dark-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-              </svg>
-              <h3 className="font-semibold text-lg mb-2">No pending reports</h3>
-              <p className="text-dark-100">All caught up!</p>
-            </div>
+      {tab === 'overview' && stats && (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[
+            { label: 'Total Users', value: stats.totalUsers, icon: Users },
+            { label: 'Active Users', value: stats.activeUsers, icon: Activity },
+            { label: 'Video Sessions', value: stats.activeVideoSessions, icon: Video },
+            { label: 'Text Sessions', value: stats.activeTextSessions, icon: MessageSquare },
+            { label: 'Active Memberships', value: stats.activeMemberships, icon: Crown },
+            { label: 'Verified USD Revenue', value: `$${(stats.revenueCentsUsd / 100).toFixed(2)}`, icon: DollarSign },
+            { label: 'Pending Reports', value: stats.pendingReports, icon: Flag },
+            { label: 'Total Blocks', value: stats.totalBlocks, icon: Ban },
+          ].map((card) => {
+            const Icon = card.icon;
+            return (
+              <GlassCard key={card.label} variant="default" padding="md" className="space-y-2">
+                <div className="flex items-center justify-between text-xs text-ink-secondary">
+                  <span>{card.label}</span>
+                  <Icon className="w-4 h-4 text-accent-600" />
+                </div>
+                <p className="font-display text-2xl font-bold text-ink">{card.value}</p>
+              </GlassCard>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === 'reports' && (
+        <GlassCard variant="elevated" padding="lg" className="space-y-4">
+          <h2 className="font-display text-xl font-semibold text-ink">User Moderation Queue</h2>
+          {reports.length === 0 ? (
+            <p className="text-sm text-ink-secondary py-6">No reports recorded.</p>
           ) : (
             <div className="space-y-3">
-              {reports.map((report) => (
-                <div key={report.id} className="card p-4 hover:shadow-card-hover transition-shadow">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-3 mb-2">
-                        <span className={`px-2 py-1 rounded-full text-xs font-medium bg-${getStatusColor(report.status).replace('text-', 'bg-')}/20 ${getStatusColor(report.status)}`}>
-                          {report.status}
-                        </span>
-                        <span className="text-sm text-dark-100">{report.reason.replace(/_/g, ' ')}</span>
-                        <span className="text-xs text-dark-200">{formatDate(report.createdAt)}</span>
-                      </div>
-                      <p className="text-dark-100 text-sm mb-2">{report.description || 'No description provided'}</p>
-                      <div className="flex items-center gap-4 text-xs text-dark-200">
-                        <span>Reporter: <strong className="text-white">@{report.reporter.username}</strong></span>
-                        <span>Reported: <strong className="text-white">@{report.reported.username}</strong></span>
-                      </div>
+              {reports.map((r) => (
+                <div
+                  key={r.id}
+                  className="p-4 rounded-2xl bg-white border border-border flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <GlassBadge tone={r.status === 'PENDING' ? 'warning' : 'neutral'}>
+                        {r.status}
+                      </GlassBadge>
+                      <span className="font-semibold text-sm text-ink">{r.reason}</span>
                     </div>
-                    <div className="flex gap-2 flex-shrink-0">
-                      {report.status === 'PENDING' && (
-                        <>
-                          <button
-                            onClick={() => setSelectedReport(report)}
-                            className="btn-secondary text-sm px-3 py-1"
-                          >
-                            Review
-                          </button>
-                          <button
-                            onClick={() => handleResolveReport(report.id, 'DISMISSED')}
-                            className="btn-ghost text-sm px-3 py-1 text-gray-400 hover:text-white"
-                          >
-                            Dismiss
-                          </button>
-                        </>
-                      )}
-                    </div>
+                    <p className="text-xs text-ink-secondary">
+                      Reporter: @{r.reporter.username} · Reported: @{r.reported.username}
+                    </p>
+                    {r.description && <p className="text-xs text-ink">{r.description}</p>}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <GlassButton size="sm" variant="secondary" onClick={() => handleResolveReport(r.id, 'DISMISSED')}>
+                      Dismiss
+                    </GlassButton>
+                    <GlassButton size="sm" variant="danger" onClick={() => handleResolveReport(r.id, 'RESOLVED', 'suspend')}>
+                      Suspend User
+                    </GlassButton>
                   </div>
                 </div>
               ))}
             </div>
           )}
-        </div>
+        </GlassCard>
       )}
 
-      {/* Users Tab */}
-      {activeTab === 'users' && (
-        <div className="space-y-6">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-2xl font-bold">User Management</h2>
-            <span className="text-dark-100">{users.length} users</span>
+      {tab === 'users' && (
+        <GlassCard variant="elevated" padding="lg" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-display text-xl font-semibold text-ink">Registered Accounts</h2>
+            <div className="relative w-full sm:w-72">
+              <Search className="w-4 h-4 text-ink-secondary absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Search username or email…"
+                className="input py-2 pl-10 text-sm"
+              />
+            </div>
           </div>
 
-          {usersLoading ? (
-            <div className="card p-8 text-center">
-              <svg className="w-8 h-8 mx-auto animate-spin text-primary-400" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-              </svg>
-            </div>
-          ) : (
-            <div className="card overflow-hidden">
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b border-dark-300 text-left text-sm text-dark-100">
-                    <th className="pb-3 px-4 font-semibold">User</th>
-                    <th className="pb-3 px-4 font-semibold">Email</th>
-                    <th className="pb-3 px-4 font-semibold">Status</th>
-                    <th className="pb-3 px-4 font-semibold">Role</th>
-                    <th className="pb-3 px-4 font-semibold">Joined</th>
-                    <th className="pb-3 px-4 font-semibold">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {users.map((u) => (
-                    <tr key={u.id} className="border-b border-dark-300/50 hover:bg-white/5">
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-3">
-                          {u.avatarUrl ? (
-                            <img src={u.avatarUrl} alt="" className="w-8 h-8 rounded-full" />
-                          ) : (
-                            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-primary-500 to-pink-500 flex items-center justify-center text-xs font-bold">
-                              {u.username[0].toUpperCase()}
-                            </div>
-                          )}
-                          <span className="font-medium">@{u.username}</span>
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-dark-100">{u.email}</td>
-                      <td className="py-3 px-4">
-                        <span className={`px-2 py-1 rounded-full text-xs font-medium ${u.isSuspended ? 'bg-red-500/20 text-red-400' : 'bg-green-500/20 text-green-400'}`}>
-                          {u.isSuspended ? 'Suspended' : u.status}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className={`px-2 py-1 rounded-full text-xs font-medium ${u.role === 'ADMIN' ? 'bg-purple-500/20 text-purple-400' : u.role === 'MODERATOR' ? 'bg-blue-500/20 text-blue-400' : 'bg-dark-200 text-dark-100'}`}>
-                          {u.role}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-dark-100 text-sm">{formatDate(u.createdAt)}</td>
-                      <td className="py-3 px-4">
-                        <div className="flex gap-2">
-                          {u.isSuspended ? (
-                            <button
-                              onClick={() => handleSuspendUser(u.id, false)}
-                              className="btn-secondary text-xs px-2 py-1"
-                            >
-                              Unsuspend
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => handleSuspendUser(u.id, true, 'Admin action')}
-                              className="btn-danger text-xs px-2 py-1"
-                            >
-                              Suspend
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+          <div className="space-y-2.5">
+            {users.map((u) => (
+              <div
+                key={u.id}
+                className="p-3.5 rounded-2xl bg-white border border-border flex flex-wrap items-center justify-between gap-3"
+              >
+                <div>
+                  <p className="text-sm font-semibold text-ink">
+                    @{u.username}{' '}
+                    <span className="text-xs font-normal text-ink-secondary">({u.email})</span>
+                  </p>
+                  <p className="text-xs text-ink-secondary">
+                    Role: {u.role} · Status: {u.status}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <GlassBadge tone={u.isSuspended ? 'danger' : 'success'}>
+                    {u.isSuspended ? 'Suspended' : 'Active'}
+                  </GlassBadge>
+                  <GlassButton
+                    size="sm"
+                    variant={u.isSuspended ? 'secondary' : 'danger'}
+                    onClick={() => handleSuspendUser(u.id, !u.isSuspended)}
+                  >
+                    {u.isSuspended ? 'Unsuspend' : 'Suspend'}
+                  </GlassButton>
+                </div>
+              </div>
+            ))}
+          </div>
+        </GlassCard>
       )}
 
-      {/* Report Detail Modal */}
-      {selectedReport && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm" onClick={() => setSelectedReport(null)}>
-          <div className="card w-full max-w-2xl max-h-[80vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <div className="p-6 border-b border-dark-300 flex items-center justify-between">
-              <h2 className="font-display text-xl font-bold">Report Details</h2>
-              <button onClick={() => setSelectedReport(null)} className="btn-ghost">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              </button>
-            </div>
-            <div className="p-6 space-y-4">
-              <div className="flex items-center gap-3">
-                <span className={`px-3 py-1 rounded-full text-sm font-medium bg-${getStatusColor(selectedReport.status).replace('text-', 'bg-')}/20 ${getStatusColor(selectedReport.status)}`}>
-                  {selectedReport.status}
-                </span>
-                <span className="text-dark-100">{selectedReport.reason.replace(/_/g, ' ')}</span>
-                <span className="text-xs text-dark-200">{formatDate(selectedReport.createdAt)}</span>
+      {tab === 'billing' && (
+        <div className="grid lg:grid-cols-12 gap-5">
+          <GlassCard variant="elevated" padding="lg" className="lg:col-span-5">
+            <form onSubmit={handleSavePricing} className="space-y-4">
+              <h2 className="font-display text-xl font-semibold text-ink">Plan Pricing Config</h2>
+              <div>
+                <label className="label">Plan Name</label>
+                <input
+                  type="text"
+                  value={planForm.name}
+                  onChange={(e) => setPlanForm((p) => ({ ...p, name: e.target.value }))}
+                  className="input"
+                />
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <p className="text-dark-200 text-sm">Reporter</p>
-                  <p className="font-medium">@{selectedReport.reporter.username} ({selectedReport.reporter.id})</p>
+                  <label className="label">USD Cents ($9.99 = 999)</label>
+                  <input
+                    type="number"
+                    min={100}
+                    value={planForm.priceCentsUsd}
+                    onChange={(e) => setPlanForm((p) => ({ ...p, priceCentsUsd: Number(e.target.value) }))}
+                    className="input"
+                  />
                 </div>
                 <div>
-                  <p className="text-dark-200 text-sm">Reported</p>
-                  <p className="font-medium">@{selectedReport.reported.username} ({selectedReport.reported.id})</p>
+                  <label className="label">INR Paise (₹799 = 79900)</label>
+                  <input
+                    type="number"
+                    min={1000}
+                    value={planForm.pricePaiseInr}
+                    onChange={(e) => setPlanForm((p) => ({ ...p, pricePaiseInr: Number(e.target.value) }))}
+                    className="input"
+                  />
                 </div>
               </div>
               <div>
-                <p className="text-dark-200 text-sm mb-1">Description</p>
-                <p className="text-dark-100">{selectedReport.description || 'No description provided'}</p>
+                <label className="label">Billing Days</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={planForm.billingIntervalDays}
+                  onChange={(e) => setPlanForm((p) => ({ ...p, billingIntervalDays: Number(e.target.value) }))}
+                  className="input"
+                />
               </div>
-              {selectedReport.status === 'PENDING' && (
-                <div className="flex gap-3 pt-4 border-t border-dark-300">
-                  <button
-                    onClick={() => handleResolveReport(selectedReport.id, 'RESOLVED', 'warn')}
-                    className="btn-secondary flex-1"
-                  >
-                    Warn User
-                  </button>
-                  <button
-                    onClick={() => handleResolveReport(selectedReport.id, 'RESOLVED', 'suspend')}
-                    className="btn-danger flex-1"
-                  >
-                    Suspend User
-                  </button>
-                  <button
-                    onClick={() => handleResolveReport(selectedReport.id, 'RESOLVED', 'ban')}
-                    className="btn bg-red-600 hover:bg-red-700 text-white px-4 py-2 flex-1"
-                  >
-                    Ban User
-                  </button>
-                  <button
-                    onClick={() => handleResolveReport(selectedReport.id, 'DISMISSED')}
-                    className="btn-ghost flex-1"
-                  >
-                    Dismiss
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
+              <GlassButton type="submit" variant="primary" fullWidth>
+                Save Pricing Settings
+              </GlassButton>
+            </form>
+          </GlassCard>
+
+          <GlassCard variant="elevated" padding="lg" className="lg:col-span-7 space-y-4">
+            <h2 className="font-display text-xl font-semibold text-ink">Recent Transactions</h2>
+            {transactions.length === 0 ? (
+              <p className="text-sm text-ink-secondary">No transactions recorded yet.</p>
+            ) : (
+              <div className="space-y-2">
+                {transactions.map((tx) => (
+                  <div key={tx.id} className="p-3 rounded-xl bg-white border border-border flex justify-between text-xs">
+                    <span>@{tx.user.username} · {tx.provider}</span>
+                    <span className="font-semibold">
+                      {(tx.amountCents / 100).toFixed(2)} {tx.currency} ({tx.status})
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </GlassCard>
         </div>
       )}
-    </div>
-  );
-}
 
-function StatCard({ label, value, icon, color }: { label: string; value: string; icon: string; color: string }) {
-  const icons: Record<string, React.ReactNode> = {
-    users: <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" /></svg>,
-    activity: <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>,
-    message: <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" /></svg>,
-    video: <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>,
-    flag: <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>,
-    ban: <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" /></svg>,
-  };
+      {tab === 'logs' && (
+        <div className="grid lg:grid-cols-2 gap-5">
+          <GlassCard variant="elevated" padding="lg" className="space-y-4">
+            <h2 className="font-display text-xl font-semibold text-ink">System Health & Logs</h2>
+            {logsData.health && (
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="p-3 rounded-xl bg-cream border border-border">
+                  DB: <strong>{logsData.health.database}</strong>
+                </div>
+                <div className="p-3 rounded-xl bg-cream border border-border">
+                  Redis: <strong>{logsData.health.redis}</strong>
+                </div>
+                <div className="p-3 rounded-xl bg-cream border border-border">
+                  Uptime: <strong>{logsData.health.uptimeSeconds}s</strong>
+                </div>
+                <div className="p-3 rounded-xl bg-cream border border-border">
+                  RSS: <strong>{logsData.health.memoryRssMb} MB</strong>
+                </div>
+              </div>
+            )}
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {logsData.logs.map((l) => (
+                <div key={l.id} className="p-2.5 rounded-xl bg-white border border-border text-xs">
+                  <span className="font-semibold text-accent-700">[{l.level}]</span> {l.source}: {l.message}
+                </div>
+              ))}
+            </div>
+          </GlassCard>
 
-  return (
-    <div className="card-hover p-6">
-      <div className="flex items-center gap-3 mb-3">
-        <div className={`w-10 h-10 rounded-xl bg-${color}-500/20 flex items-center justify-center text-${color}-400`}>
-          {icons[icon]}
+          <GlassCard variant="elevated" padding="lg" className="space-y-4">
+            <h2 className="font-display text-xl font-semibold text-ink">Blocked Pairs ({blocks.length})</h2>
+            <div className="space-y-2 max-h-80 overflow-y-auto">
+              {blocks.map((b) => (
+                <div key={b.id} className="p-2.5 rounded-xl bg-white border border-border text-xs">
+                  @{b.blocker.username} blocked @{b.blocked.username}
+                </div>
+              ))}
+            </div>
+          </GlassCard>
         </div>
-      </div>
-      <p className="font-display text-3xl font-bold">{value}</p>
-      <p className="text-dark-100 text-sm mt-1">{label}</p>
-    </div>
+      )}
+    </PageTransition>
   );
 }

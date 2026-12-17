@@ -97,6 +97,43 @@ variable "redis_capacity_gb" {
   default     = 1
 }
 
+variable "google_oauth_client_secret" {
+  description = "Google OAuth client secret stored in Secret Manager"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "github_owner" {
+  description = "GitHub repository owner for Cloud Build triggers"
+  type        = string
+  default     = "randomvibz"
+}
+
+variable "github_repo" {
+  description = "GitHub repository name for Cloud Build triggers"
+  type        = string
+  default     = "randomvibz"
+}
+
+variable "alert_email" {
+  description = "Monitoring alert email recipient"
+  type        = string
+  default     = "ops@randomvibz.com"
+}
+
+variable "billing_account" {
+  description = "Google Cloud Billing Account ID"
+  type        = string
+  default     = ""
+}
+
+variable "monthly_budget_usd" {
+  description = "Monthly budget threshold in USD"
+  type        = string
+  default     = "150"
+}
+
 # ============================================
 # Local Values
 # ============================================
@@ -590,6 +627,80 @@ resource "google_compute_ssl_certificate" "managed_cert" {
   }
 }
 
+resource "google_compute_region_network_endpoint_group" "frontend_neg" {
+  count                 = var.environment == "prod" && var.domain_name != "" ? 1 : 0
+  name                  = "${local.name_prefix}-frontend-neg"
+  network_endpoint_type = "SERVERLESS"
+  region                = var.region
+  cloud_run {
+    service = google_cloud_run_v2_service.frontend.name
+  }
+}
+
+resource "google_compute_region_network_endpoint_group" "backend_neg" {
+  count                 = var.environment == "prod" && var.domain_name != "" ? 1 : 0
+  name                  = "${local.name_prefix}-backend-neg"
+  network_endpoint_type = "SERVERLESS"
+  region                = var.region
+  cloud_run {
+    service = google_cloud_run_v2_service.backend.name
+  }
+}
+
+resource "google_compute_backend_service" "frontend_lb" {
+  count = var.environment == "prod" && var.domain_name != "" ? 1 : 0
+  name  = "${local.name_prefix}-frontend-bs"
+  enable_cdn = var.enable_cdn
+  backend {
+    group = google_compute_region_network_endpoint_group.frontend_neg[0].id
+  }
+}
+
+resource "google_compute_backend_service" "backend_lb" {
+  count       = var.environment == "prod" && var.domain_name != "" ? 1 : 0
+  name        = "${local.name_prefix}-backend-bs"
+  timeout_sec = 3600
+  backend {
+    group = google_compute_region_network_endpoint_group.backend_neg[0].id
+  }
+}
+
+resource "google_compute_url_map" "main" {
+  count           = var.environment == "prod" && var.domain_name != "" ? 1 : 0
+  name            = "${local.name_prefix}-url-map"
+  default_service = google_compute_backend_service.frontend_lb[0].id
+
+  host_rule {
+    hosts        = [var.domain_name, "www.${var.domain_name}"]
+    path_matcher = "allpaths"
+  }
+
+  path_matcher {
+    name            = "allpaths"
+    default_service = google_compute_backend_service.frontend_lb[0].id
+
+    path_rule {
+      paths   = ["/api/*", "/ws", "/health"]
+      service = google_compute_backend_service.backend_lb[0].id
+    }
+  }
+}
+
+resource "google_compute_target_https_proxy" "https" {
+  count            = var.environment == "prod" && var.domain_name != "" ? 1 : 0
+  name             = "${local.name_prefix}-https-proxy"
+  url_map          = google_compute_url_map.main[0].id
+  ssl_certificates = [google_compute_ssl_certificate.managed_cert[0].id]
+}
+
+resource "google_compute_global_forwarding_rule" "https" {
+  count      = var.environment == "prod" && var.domain_name != "" ? 1 : 0
+  name       = "${local.name_prefix}-https-rule"
+  target     = google_compute_target_https_proxy.https[0].id
+  ip_address = google_compute_global_address.lb_ip[0].address
+  port_range = "443"
+}
+
 # ============================================
 # TURN Server (coturn on Compute Engine)
 # ============================================
@@ -621,16 +732,17 @@ resource "google_compute_instance" "turn" {
       #!/bin/bash
       apt-get update
       apt-get install -y coturn
+      EXTERNAL_IP=$(curl -sf -H "Metadata-Flavor: Google" http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip)
 
-      cat > /etc/turnserver.conf <<'TURNEOF'
+      cat > /etc/turnserver.conf <<TURNEOF
       listening-port=3478
       tls-listening-port=5349
       listening-ip=0.0.0.0
-      external-ip=${google_compute_instance.turn.public_ip}
+      external-ip=$${EXTERNAL_IP}
       realm=randomvibz.com
       server-name=turn.randomvibz.com
-      lt-cred-mech
-      user=randomvibz:${random_password.turn_secret.result}
+      use-auth-secret
+      static-auth-secret=${random_password.turn_secret.result}
       no-tlsv1
       no-tlsv1_1
       no-tlsv1_2
@@ -822,6 +934,6 @@ output "storage_bucket" {
 }
 
 output "turn_server_ip" {
-  value = google_compute_instance.turn.public_ip
+  value       = google_compute_instance.turn.network_interface[0].access_config[0].nat_ip
   description = "TURN server public IP"
 }

@@ -1,8 +1,8 @@
 // Random Vibz Backend - Logger
-import pino from 'pino';
+import { pino } from 'pino';
 import { config } from '../config.js';
 
-const transport = config.NODE_ENV !== 'production'
+const transport = config?.NODE_ENV === 'development'
   ? {
       target: 'pino-pretty',
       options: {
@@ -14,7 +14,7 @@ const transport = config.NODE_ENV !== 'production'
   : undefined;
 
 export const logger = pino({
-  level: config.LOG_LEVEL,
+  level: config?.LOG_LEVEL || 'info',
   transport,
   base: {
     service: 'randomvibz-backend',

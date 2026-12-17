@@ -1,72 +1,85 @@
+import { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { Layout } from './components/Layout';
+import { ProtectedRoute } from './components/ProtectedRoute';
+import { AdminRoute } from './components/AdminRoute';
+import { ErrorBoundary, LoadingView } from './components/ui';
+
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
 import { SignupPage } from './pages/SignupPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { TextChatPage } from './pages/TextChatPage';
-import { VideoChatPage } from './pages/VideoChatPage';
-import { ExplorePage } from './pages/ExplorePage';
-import { SettingsPage } from './pages/SettingsPage';
-import { SafetyPage } from './pages/SafetyPage';
-import { HelpPage } from './pages/HelpPage';
-import { AboutPage } from './pages/AboutPage';
-import { PrivacyPage } from './pages/PrivacyPage';
-import { TermsPage } from './pages/TermsPage';
-import { GuidelinesPage } from './pages/GuidelinesPage';
-import { AdminPage } from './pages/AdminPage';
-import { ProtectedRoute } from './components/ProtectedRoute';
-import { AdminRoute } from './components/AdminRoute';
-import { ErrorBoundary } from './components/ui';
+import { OnboardingPage } from './pages/OnboardingPage';
+import { NotFoundPage } from './pages/NotFoundPage';
+
+const MatchPage = lazy(() => import('./pages/MatchPage').then((m) => ({ default: m.MatchPage })));
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const TextChatPage = lazy(() => import('./pages/TextChatPage').then((m) => ({ default: m.TextChatPage })));
+const VideoChatPage = lazy(() => import('./pages/VideoChatPage').then((m) => ({ default: m.VideoChatPage })));
+const MembershipPage = lazy(() => import('./pages/MembershipPage').then((m) => ({ default: m.MembershipPage })));
+const SubscriptionPage = lazy(() => import('./pages/SubscriptionPage').then((m) => ({ default: m.SubscriptionPage })));
+const PaymentPage = lazy(() => import('./pages/PaymentPage').then((m) => ({ default: m.PaymentPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })));
+const SafetyPage = lazy(() => import('./pages/SafetyPage').then((m) => ({ default: m.SafetyPage })));
+const HelpPage = lazy(() => import('./pages/HelpPage').then((m) => ({ default: m.HelpPage })));
+const AboutPage = lazy(() => import('./pages/AboutPage').then((m) => ({ default: m.AboutPage })));
+const ContactPage = lazy(() => import('./pages/ContactPage').then((m) => ({ default: m.ContactPage })));
+const PrivacyPage = lazy(() => import('./pages/PrivacyPage').then((m) => ({ default: m.PrivacyPage })));
+const TermsPage = lazy(() => import('./pages/TermsPage').then((m) => ({ default: m.TermsPage })));
+const GuidelinesPage = lazy(() => import('./pages/GuidelinesPage').then((m) => ({ default: m.GuidelinesPage })));
 
 function AppRoutes() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
+  const postAuthRoute = user && (!user.isAdult || !user.onboardingCompleted) ? '/onboarding' : '/dashboard';
 
   return (
-    <Routes>
-      {/* Public pages */}
-      <Route path="/" element={<HomePage />} />
-      <Route path="/login" element={isAuthenticated ? <Navigate to="/dashboard" replace /> : <LoginPage />} />
-      <Route path="/signup" element={isAuthenticated ? <Navigate to="/dashboard" replace /> : <SignupPage />} />
-      <Route path="/explore" element={<ExplorePage />} />
-      <Route path="/safety" element={<SafetyPage />} />
-      <Route path="/help" element={<HelpPage />} />
-      <Route path="/about" element={<AboutPage />} />
-      <Route path="/privacy" element={<PrivacyPage />} />
-      <Route path="/terms" element={<TermsPage />} />
-      <Route path="/guidelines" element={<GuidelinesPage />} />
+    <Suspense fallback={<LoadingView fullScreen label="Loading RandomVibz…" />}>
+      <Routes>
+        <Route element={<Layout />}>
+          {/* Public Light-Glass Pages */}
+          <Route path="/" element={<HomePage />} />
+          <Route path="/login" element={isAuthenticated ? <Navigate to={postAuthRoute} replace /> : <LoginPage />} />
+          <Route path="/signup" element={isAuthenticated ? <Navigate to={postAuthRoute} replace /> : <SignupPage />} />
+          <Route path="/match" element={<MatchPage />} />
+          <Route path="/explore" element={<Navigate to="/match" replace />} />
+          <Route path="/membership" element={<MembershipPage />} />
+          <Route path="/safety" element={<SafetyPage />} />
+          <Route path="/guidelines" element={<GuidelinesPage />} />
+          <Route path="/help" element={<HelpPage />} />
+          <Route path="/about" element={<AboutPage />} />
+          <Route path="/contact" element={<ContactPage />} />
+          <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/terms" element={<TermsPage />} />
 
-      {/* Protected pages */}
-      <Route
-        element={
-          <ProtectedRoute>
-            <Layout />
-          </ProtectedRoute>
-        }
-      >
-        <Route path="dashboard" element={<DashboardPage />} />
-        <Route path="profile" element={<ProfilePage />} />
-        <Route path="chat/text" element={<TextChatPage />} />
-        <Route path="chat/video" element={<VideoChatPage />} />
-        <Route path="settings" element={<SettingsPage />} />
-      </Route>
+          {/* Authenticated Onboarding Route */}
+          <Route
+            path="/onboarding"
+            element={isAuthenticated ? <OnboardingPage /> : <Navigate to="/login" replace />}
+          />
 
-      {/* Admin pages */}
-      <Route
-        element={
-          <AdminRoute>
-            <Layout />
-          </AdminRoute>
-        }
-      >
-        <Route path="admin" element={<AdminPage />} />
-      </Route>
+          {/* 18+ Protected Platform Routes */}
+          <Route element={<ProtectedRoute />}>
+            <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="/chat/text" element={<TextChatPage />} />
+            <Route path="/chat/video" element={<VideoChatPage />} />
+            <Route path="/subscription" element={<SubscriptionPage />} />
+            <Route path="/payment" element={<PaymentPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+          </Route>
 
-      {/* 404 */}
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+          {/* Admin & Moderation Routes */}
+          <Route element={<AdminRoute />}>
+            <Route path="/admin" element={<AdminPage />} />
+          </Route>
+
+          {/* Friendly 404 */}
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+      </Routes>
+    </Suspense>
   );
 }
 

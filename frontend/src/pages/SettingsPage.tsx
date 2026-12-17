@@ -1,215 +1,284 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  User,
+  Shield,
+  Ban,
+  AlertTriangle,
+  Download,
+  LogOut,
+  Check,
+} from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
+import { GlassCard, GlassButton, PageTransition } from '../components/ui';
+
+type TabId = 'account' | 'privacy' | 'blocked' | 'danger';
+
+interface BlockedUserItem {
+  id: string;
+  username: string;
+  displayName?: string | null;
+  avatarUrl?: string | null;
+}
 
 export function SettingsPage() {
-  const { user, logout } = useAuth();
-  const [activeTab, setActiveTab] = useState<'account' | 'privacy' | 'notifications' | 'danger'>('account');
+  const { user, updateProfile, logoutAll, deleteAccount } = useAuth();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
-  const tabs = [
-    { id: 'account', label: 'Account', icon: 'user' },
-    { id: 'privacy', label: 'Privacy', icon: 'shield' },
-    { id: 'notifications', label: 'Notifications', icon: 'bell' },
-    { id: 'danger', label: 'Danger Zone', icon: 'alert' },
+  const [activeTab, setActiveTab] = useState<TabId>('account');
+  const [statusMessage, setStatusMessage] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const { data: blockedUsers = [], isLoading: blockedLoading } = useQuery<BlockedUserItem[]>({
+    queryKey: ['safety', 'blocked'],
+    queryFn: async () => {
+      const res = await fetch('/api/safety/blocked', { credentials: 'include' });
+      const json = await res.json();
+      return json?.data?.blocked ?? [];
+    },
+    enabled: activeTab === 'blocked',
+  });
+
+  const handleTogglePrivacy = async (
+    field: 'showCountry' | 'showLanguage' | 'allowRandomMatch',
+    nextVal: boolean
+  ) => {
+    setErrorMessage('');
+    setStatusMessage('');
+    try {
+      await updateProfile({ [field]: nextVal });
+      setStatusMessage('Privacy preference updated.');
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to save setting.');
+    }
+  };
+
+  const handleUnblock = async (targetId: string) => {
+    try {
+      await fetch(`/api/safety/block/${targetId}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      await queryClient.invalidateQueries({ queryKey: ['safety', 'blocked'] });
+      setStatusMessage('User unblocked.');
+    } catch {
+      setErrorMessage('Failed to unblock user.');
+    }
+  };
+
+  const handleExport = () => {
+    window.location.href = '/api/user/export';
+  };
+
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText !== 'DELETE') return;
+    setIsDeleting(true);
+    try {
+      await deleteAccount();
+      navigate('/');
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to delete account.');
+      setIsDeleting(false);
+    }
+  };
+
+  const tabs: Array<{ id: TabId; label: string; icon: typeof User }> = [
+    { id: 'account', label: 'Account', icon: User },
+    { id: 'privacy', label: 'Privacy', icon: Shield },
+    { id: 'blocked', label: 'Blocked Users', icon: Ban },
+    { id: 'danger', label: 'Danger Zone', icon: AlertTriangle },
   ];
 
   return (
-    <div className="max-w-3xl mx-auto space-y-8">
-      <h1 className="font-display text-3xl font-bold">Settings</h1>
-
-      {/* Tab Navigation */}
-      <div className="card p-1">
-        <div className="flex gap-1" role="tablist">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 ${
-                activeTab === tab.id
-                  ? 'bg-gradient-to-r from-primary-500/20 to-pink-500/20 text-primary-400 shadow-neon-purple'
-                  : 'text-dark-100 hover:text-white hover:bg-white/5'
-              }`}
-              role="tab"
-              aria-selected={activeTab === tab.id}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+    <PageTransition className="max-w-3xl mx-auto space-y-6">
+      <div>
+        <h1 className="font-display text-3xl font-bold text-ink">Settings</h1>
+        <p className="text-sm text-ink-secondary">
+          Control privacy visibility, manage blocked matches, export data, or manage your session.
+        </p>
       </div>
 
-      {/* Tab Panels */}
-      {activeTab === 'account' && (
-        <div className="card p-6 md:p-8 space-y-6" role="tabpanel">
-          <h2 className="font-display text-xl font-bold">Account Settings</h2>
-          <p className="text-dark-100">Manage your account information and preferences</p>
+      {statusMessage && (
+        <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+          <Check className="w-4 h-4" />
+          <span>{statusMessage}</span>
+        </div>
+      )}
 
-          <div className="space-y-6">
-            <div>
-              <label className="label">Email</label>
-              <input
-                type="email"
-                value={user?.email || ''}
-                className="input"
-                disabled
-              />
-              <p className="mt-1 text-xs text-dark-200">Email cannot be changed. Contact support if needed.</p>
-            </div>
+      {errorMessage && (
+        <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-700">
+          {errorMessage}
+        </div>
+      )}
 
-            <div>
-              <label htmlFor="username" className="label">Username</label>
-              <div className="relative">
-                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-dark-100">@</span>
-                <input
-                  id="username"
-                  type="text"
-                  value={user?.username || ''}
-                  className="input pl-10"
-                  disabled
-                />
-              </div>
-            </div>
-
-            <div className="pt-4 border-t border-dark-300">
+      {/* Tab Navigation */}
+      <GlassCard variant="default" padding="none" className="p-1.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5" role="tablist">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
               <button
-                onClick={() => logout()}
-                className="btn-danger w-full sm:w-auto"
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-2xl text-xs sm:text-sm font-medium transition-all ${
+                  active
+                    ? 'bg-white text-ink shadow-glass-sm border border-border'
+                    : 'text-ink-secondary hover:text-ink hover:bg-white/60'
+                }`}
               >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                </svg>
-                Sign Out Everywhere
+                <Icon className="w-4 h-4" />
+                <span>{tab.label}</span>
               </button>
-              <p className="mt-2 text-xs text-dark-200">This will sign you out of all devices and revoke all sessions.</p>
+            );
+          })}
+        </div>
+      </GlassCard>
+
+      {activeTab === 'account' && (
+        <GlassCard variant="elevated" padding="lg" className="space-y-5" role="tabpanel">
+          <h2 className="font-display text-xl font-semibold text-ink">Google Account</h2>
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label className="label">Verified Email</label>
+              <input type="email" value={user?.email || ''} disabled className="input opacity-75" />
+            </div>
+            <div>
+              <label className="label">Handle</label>
+              <input type="text" value={`@${user?.username || ''}`} disabled className="input opacity-75" />
             </div>
           </div>
-        </div>
+
+          <div className="pt-4 border-t border-border flex flex-wrap gap-3">
+            <GlassButton
+              variant="secondary"
+              leftIcon={<Download className="w-4 h-4" />}
+              onClick={handleExport}
+            >
+              Export My Data (JSON)
+            </GlassButton>
+            <GlassButton
+              variant="danger"
+              leftIcon={<LogOut className="w-4 h-4" />}
+              onClick={async () => {
+                await logoutAll();
+                navigate('/');
+              }}
+            >
+              Sign Out All Devices
+            </GlassButton>
+          </div>
+        </GlassCard>
       )}
 
       {activeTab === 'privacy' && (
-        <div className="card p-6 md:p-8 space-y-6" role="tabpanel">
-          <h2 className="font-display text-xl font-bold">Privacy Settings</h2>
-          <p className="text-dark-100">Control what information is visible to others</p>
-
-          <div className="space-y-6">
-            <SettingToggle
-              label="Show my country"
-              description="Display your country to chat partners"
-              defaultChecked={true}
-            />
-            <SettingToggle
-              label="Show my language"
-              description="Display your language to chat partners"
-              defaultChecked={true}
-            />
-            <SettingToggle
-              label="Allow random matching"
-              description="Be discoverable for random chat matches"
-              defaultChecked={true}
-            />
-            <SettingToggle
-              label="Allow direct messages"
-              description="Allow matched users to message you after chat ends"
-              defaultChecked={false}
-            />
-            <SettingToggle
-              label="Profile visibility"
-              description="Allow your profile to appear in Explore"
-              defaultChecked={true}
-            />
-          </div>
-        </div>
+        <GlassCard variant="elevated" padding="lg" className="space-y-4" role="tabpanel">
+          <h2 className="font-display text-xl font-semibold text-ink">Privacy Controls</h2>
+          {[
+            {
+              key: 'showCountry' as const,
+              label: 'Show my country to matches',
+              desc: 'When off, your country badge stays hidden during video and text chat.',
+              value: user?.showCountry ?? true,
+            },
+            {
+              key: 'showLanguage' as const,
+              label: 'Show my preferred language',
+              desc: 'Displays your spoken language tag on partner cards.',
+              value: user?.showLanguage ?? true,
+            },
+            {
+              key: 'allowRandomMatch' as const,
+              label: 'Allow random matching',
+              desc: 'Controls whether your account can enter live Video and Text queues.',
+              value: user?.allowRandomMatch ?? true,
+            },
+          ].map((item) => (
+            <label
+              key={item.key}
+              className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-surface-secondary border border-border cursor-pointer"
+            >
+              <div>
+                <p className="text-sm font-semibold text-ink">{item.label}</p>
+                <p className="text-xs text-ink-secondary mt-0.5">{item.desc}</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={item.value}
+                onChange={(e) => handleTogglePrivacy(item.key, e.target.checked)}
+                className="h-5 w-5 rounded accent-accent-600 shrink-0"
+              />
+            </label>
+          ))}
+        </GlassCard>
       )}
 
-      {activeTab === 'notifications' && (
-        <div className="card p-6 md:p-8 space-y-6" role="tabpanel">
-          <h2 className="font-display text-xl font-bold">Notifications</h2>
-          <p className="text-dark-100">Choose how you want to be notified</p>
+      {activeTab === 'blocked' && (
+        <GlassCard variant="elevated" padding="lg" className="space-y-4" role="tabpanel">
+          <h2 className="font-display text-xl font-semibold text-ink">Blocked Users</h2>
+          <p className="text-xs text-ink-secondary">
+            Blocked accounts cannot be matched with you in either Video or Text chat.
+          </p>
 
-          <div className="space-y-6">
-            <SettingToggle
-              label="New match notifications"
-              description="Get notified when you're matched with someone"
-              defaultChecked={true}
-            />
-            <SettingToggle
-              label="Message notifications"
-              description="Get notified of new messages in text chat"
-              defaultChecked={true}
-            />
-            <SettingToggle
-              label="Video call notifications"
-              description="Get notified of incoming video calls"
-              defaultChecked={true}
-            />
-            <SettingToggle
-              label="Email notifications"
-              description="Receive email updates about your account"
-              defaultChecked={false}
-            />
-            <SettingToggle
-              label="Marketing emails"
-              description="Receive updates about new features and promotions"
-              defaultChecked={false}
-            />
-          </div>
-        </div>
+          {blockedLoading ? (
+            <p className="text-sm text-ink-secondary py-6">Loading blocked users…</p>
+          ) : blockedUsers.length === 0 ? (
+            <div className="rounded-2xl bg-cream border border-border p-6 text-center text-sm text-ink-secondary">
+              You have not blocked any users.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {blockedUsers.map((b) => (
+                <div
+                  key={b.id}
+                  className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-white border border-border"
+                >
+                  <div>
+                    <p className="text-sm font-semibold text-ink">{b.displayName || b.username}</p>
+                    <p className="text-xs text-ink-secondary">@{b.username}</p>
+                  </div>
+                  <GlassButton variant="secondary" size="sm" onClick={() => handleUnblock(b.id)}>
+                    Unblock
+                  </GlassButton>
+                </div>
+              ))}
+            </div>
+          )}
+        </GlassCard>
       )}
 
       {activeTab === 'danger' && (
-        <div className="card p-6 md:p-8 space-y-8 border border-red-500/20" role="tabpanel">
-          <div className="flex items-start gap-4">
-            <div className="w-10 h-10 rounded-xl bg-red-500/20 flex items-center justify-center flex-shrink-0">
-              <svg className="w-5 h-5 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-              </svg>
-            </div>
-            <div>
-              <h2 className="font-display text-xl font-bold text-red-400">Danger Zone</h2>
-              <p className="text-dark-100 mt-1">Irreversible and destructive actions</p>
-            </div>
+        <GlassCard variant="elevated" padding="lg" className="space-y-5 border-red-200" role="tabpanel">
+          <h2 className="font-display text-xl font-semibold text-red-700">Delete Account</h2>
+          <p className="text-sm text-ink-secondary leading-relaxed">
+            Permanently deactivates your RandomVibz account, revokes active sessions, and anonymizes profile details. Type <code className="font-mono font-semibold text-ink">DELETE</code> below to confirm.
+          </p>
+          <input
+            type="text"
+            value={deleteConfirmText}
+            onChange={(e) => setDeleteConfirmText(e.target.value)}
+            placeholder="Type DELETE to confirm"
+            className="input max-w-xs"
+          />
+          <div>
+            <GlassButton
+              variant="danger"
+              isLoading={isDeleting}
+              disabled={deleteConfirmText !== 'DELETE'}
+              onClick={handleDeleteAccount}
+            >
+              Permanently Delete Account
+            </GlassButton>
           </div>
-
-          <div className="space-y-6 pt-4 border-t border-dark-300">
-            <div className="flex items-center justify-between p-4 bg-red-500/10 rounded-xl">
-              <div>
-                <h3 className="font-semibold text-red-400">Delete Account</h3>
-                <p className="text-dark-100 text-sm mt-1">Permanently delete your account and all data. This cannot be undone.</p>
-              </div>
-              <button className="btn-danger whitespace-nowrap">Delete Account</button>
-            </div>
-
-            <div className="flex items-center justify-between p-4 bg-orange-500/10 rounded-xl">
-              <div>
-                <h3 className="font-semibold text-orange-400">Export Data</h3>
-                <p className="text-dark-100 text-sm mt-1">Download all your data including chats, matches, and profile info.</p>
-              </div>
-              <button className="btn-secondary whitespace-nowrap">Export Data</button>
-            </div>
-          </div>
-        </div>
+        </GlassCard>
       )}
-    </div>
-  );
-}
-
-function SettingToggle({ label, description, defaultChecked }: { label: string; description: string; defaultChecked: boolean }) {
-  const [checked, setChecked] = useState(defaultChecked);
-
-  return (
-    <div className="flex items-center justify-between p-4 bg-dark-300/30 rounded-xl">
-      <div>
-        <h3 className="font-medium">{label}</h3>
-        <p className="text-dark-100 text-sm mt-0.5">{description}</p>
-      </div>
-      <label className="relative inline-flex items-center cursor-pointer">
-        <input
-          type="checkbox"
-          checked={checked}
-          onChange={(e) => setChecked(e.target.checked)}
-          className="sr-only peer"
-        />
-        <div className="w-11 h-6 bg-dark-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-500/20 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600"></div>
-      </label>
-    </div>
+    </PageTransition>
   );
 }
