@@ -73,13 +73,13 @@ export function HelpPage() {
 
       <GlassCard variant="cream" padding="lg" className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h3 className="font-display text-lg font-semibold text-ink">Still need assistance?</h3>
+          <h3 className="font-display text-lg font-semibold text-ink">Explore safety &amp; moderation controls</h3>
           <p className="text-sm text-ink-secondary">
-            Send a direct message to our support & safety team.
+            Review how blocking, reporting, and 18+ safety checks work across RandomVibz.
           </p>
         </div>
-        <Link to="/contact" className="btn-primary px-5 py-2.5 text-sm">
-          <span>Contact Us</span>
+        <Link to="/safety" className="btn-primary px-5 py-2.5 text-sm">
+          <span>Safety Center</span>
           <ArrowRight className="w-4 h-4" />
         </Link>
       </GlassCard>

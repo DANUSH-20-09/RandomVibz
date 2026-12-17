@@ -48,7 +48,6 @@ export function Navbar() {
     { path: '/chat/text', label: 'Text' },
     { path: '/membership', label: 'Membership' },
     { path: '/safety', label: 'Safety' },
-    { path: '/contact', label: 'Contact' },
   ];
 
   const handleLogout = async () => {
@@ -247,7 +246,6 @@ export function Navbar() {
             </div>
             <Link to="/membership" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80">Membership</Link>
             <Link to="/safety" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80">Safety</Link>
-            <Link to="/contact" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80">Contact</Link>
             {isAuthenticated && !isGuestUser ? (
               <>
                 <Link to="/dashboard" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-sm text-ink hover:bg-white/80">Dashboard</Link>

@@ -20,7 +20,6 @@ export function Footer() {
       links: [
         { label: 'Safety Center', to: '/safety' },
         { label: 'Community Guidelines', to: '/guidelines' },
-        { label: 'Contact & Appeals', to: '/contact' },
       ],
     },
     {

@@ -78,15 +78,15 @@ export function SafetyPage() {
             <span>See the full rules or report an issue</span>
           </div>
           <p className="text-sm text-ink-secondary max-w-xl">
-            Manage blocked accounts inside Settings or reach our trust & moderation team directly through the Contact page.
+            Manage blocked accounts inside Settings or use in-session Report &amp; Block controls during any chat.
           </p>
         </div>
         <div className="flex flex-wrap gap-3 shrink-0">
           <Link to="/guidelines" className="btn-secondary px-5 py-2.5 text-sm">
             Community Guidelines
           </Link>
-          <Link to="/contact" className="btn-primary px-5 py-2.5 text-sm">
-            Contact Moderation
+          <Link to="/settings" className="btn-primary px-5 py-2.5 text-sm">
+            Account &amp; Safety Settings
           </Link>
         </div>
       </GlassCard>

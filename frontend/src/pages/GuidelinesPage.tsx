@@ -80,11 +80,11 @@ export function GuidelinesPage() {
         <div className="flex items-center gap-3">
           <MessageSquare className="w-5 h-5 text-accent-600" />
           <p className="text-sm text-ink font-medium">
-            Need to appeal a moderation notice or ask about safety rules?
+            Review safety controls, blocking tools, and reporting features at any time.
           </p>
         </div>
-        <Link to="/contact" className="btn-primary px-5 py-2.5 text-sm">
-          Contact Support
+        <Link to="/safety" className="btn-primary px-5 py-2.5 text-sm">
+          Safety Center
         </Link>
       </GlassCard>
     </PageTransition>

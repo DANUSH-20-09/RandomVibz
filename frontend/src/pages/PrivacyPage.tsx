@@ -62,10 +62,10 @@ export function PrivacyPage() {
 
       <GlassCard variant="cream" padding="md" className="flex flex-wrap items-center justify-between gap-4">
         <p className="text-sm text-ink">
-          Questions about data privacy or deletion requests?
+          Manage your profile visibility or delete your account anytime inside Settings.
         </p>
-        <Link to="/contact" className="btn-secondary px-5 py-2.5 text-sm">
-          Contact Privacy Team
+        <Link to="/settings" className="btn-secondary px-5 py-2.5 text-sm">
+          Manage Privacy &amp; Account
         </Link>
       </GlassCard>
     </PageTransition>
