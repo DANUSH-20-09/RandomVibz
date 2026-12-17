@@ -7,3 +7,4 @@ export { LoadingView, type LoadingViewProps } from './LoadingView';
 export { ErrorView, type ErrorViewProps } from './ErrorView';
 export { ErrorBoundary } from './ErrorBoundary';
 export { LazyAmbientGlassScene, type LazyAmbientGlassSceneProps } from './LazyAmbientGlassScene';
+export { ScenicMeadowBackground } from './ScenicMeadowBackground';

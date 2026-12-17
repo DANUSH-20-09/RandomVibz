@@ -10,6 +10,7 @@ import {
   ErrorView,
   ErrorBoundary,
   LazyAmbientGlassScene,
+  ScenicMeadowBackground,
 } from '../index';
 
 describe('RandomVibz Light 3D Glass UI System', () => {
@@ -106,5 +107,13 @@ describe('RandomVibz Light 3D Glass UI System', () => {
     );
     expect(screen.getByText('Landing Hero')).toBeTruthy();
     expect(screen.getByTestId('ambient-glass-fallback')).toBeTruthy();
+  });
+
+  it('renders ScenicMeadowBackground canvas non-interactively without throwing in jsdom', () => {
+    const { container } = render(<ScenicMeadowBackground />);
+    const canvas = container.querySelector('canvas');
+    expect(canvas).toBeTruthy();
+    expect(canvas?.getAttribute('aria-hidden')).toBe('true');
+    expect(canvas?.className).toContain('pointer-events-none');
   });
 });

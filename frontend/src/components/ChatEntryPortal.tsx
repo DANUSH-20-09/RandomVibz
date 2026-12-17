@@ -1,4 +1,4 @@
-import { useState, KeyboardEvent } from 'react';
+import { useState, useEffect, KeyboardEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Video,
@@ -11,6 +11,7 @@ import {
   Zap,
   Sparkles,
   Loader2,
+  ArrowRight,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { GlassCard } from './ui';
@@ -28,7 +29,7 @@ const FEATURE_TILES = [
   {
     icon: Target,
     title: 'Interest-Based Matching',
-    description: 'Add topics & language tags to meet people who share your vibe.',
+    description: 'Add topics you love and get paired with people who share them.',
   },
   {
     icon: ShieldCheck,
@@ -47,19 +48,84 @@ const FEATURE_TILES = [
   },
 ];
 
+const TYPING_PROMPTS = [
+  'Try: telugu, music, movies',
+  'Add topics & language tags',
+  'Match one-to-one instantly',
+];
+
+export function PlatformFeatureCards() {
+  return (
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-center">
+      {FEATURE_TILES.map((item) => {
+        const Icon = item.icon;
+        return (
+          <div
+            key={item.title}
+            className="rounded-2xl bg-cream/90 backdrop-blur-md border border-white/90 p-4 shadow-glass-sm space-y-2 hover:shadow-glass hover:-translate-y-0.5 hover:border-accent-300/70 transition-all"
+          >
+            <div className="mx-auto w-9 h-9 rounded-xl bg-white/90 border border-white shadow-glass-sm flex items-center justify-center">
+              <Icon className="w-4 h-4 text-accent-500" aria-hidden="true" />
+            </div>
+            <h2 className="font-display text-xs sm:text-sm font-bold text-ink">{item.title}</h2>
+            <p className="text-[11px] text-ink-secondary leading-relaxed">{item.description}</p>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+interface ChatEntryPortalProps {
+  compact?: boolean;
+}
+
 /**
- * Direct Omegle/Umingle-inspired no-signup entry card in RandomVibz Light 3D Glass aesthetic.
+ * Direct no-signup entry portal styled as the floating frosted-glass hero card.
  */
-export function ChatEntryPortal() {
+export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
   const { isAuthenticated, user, startGuestSession } = useAuth();
   const navigate = useNavigate();
 
   const [interests, setInterests] = useState<string[]>(['chat']);
   const [tagInput, setTagInput] = useState('');
+  const [inputFocused, setInputFocused] = useState(false);
   const [language, setLanguage] = useState(user?.language || 'en');
   const [adultConfirmed, setAdultConfirmed] = useState(Boolean(user?.isAdult));
   const [launchingMode, setLaunchingMode] = useState<'text' | 'video' | null>(null);
   const [error, setError] = useState('');
+  const [typedText, setTypedText] = useState(TYPING_PROMPTS[0]);
+
+  useEffect(() => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced || inputFocused || tagInput) return;
+
+    let phraseIndex = 0;
+    let charIndex = 16;
+    let deleting = false;
+
+    const timer = window.setInterval(() => {
+      const current = TYPING_PROMPTS[phraseIndex];
+      if (!deleting) {
+        charIndex++;
+        if (charIndex >= current.length + 14) {
+          deleting = true;
+        }
+      } else {
+        charIndex--;
+        if (charIndex <= 10) {
+          deleting = false;
+          phraseIndex = (phraseIndex + 1) % TYPING_PROMPTS.length;
+        }
+      }
+      const sliceLen = Math.max(0, Math.min(current.length, charIndex));
+      setTypedText(current.slice(0, sliceLen));
+    }, 65);
+
+    return () => window.clearInterval(timer);
+  }, [inputFocused, tagInput]);
 
   const addInterest = (raw: string) => {
     const clean = raw.trim().toLowerCase().replace(/[^a-z0-9_ -]/g, '');
@@ -110,53 +176,26 @@ export function ChatEntryPortal() {
   };
 
   return (
-    <GlassCard variant="elevated" padding="lg" className="max-w-3xl mx-auto text-center space-y-6">
+    <GlassCard
+      variant="elevated"
+      padding={compact ? 'md' : 'lg'}
+      className={cnCard(compact)}
+    >
+      {!compact && (
+        <div className="space-y-2.5 text-center">
+          <h1 className="font-display text-3xl sm:text-4xl font-extrabold text-ink tracking-tight">
+            Live Video &amp; Text Chat
+          </h1>
+          <p className="text-sm sm:text-base text-ink-secondary max-w-md mx-auto leading-relaxed">
+            Meet new people worldwide through fast, moderated one-to-one chat — no sign-up page required.
+          </p>
+        </div>
+      )}
+
+      {/* Interest Tags Pill Input + Animated Prompt Preview + Language Picker */}
       <div className="space-y-2.5">
-        <h1 className="font-display text-3xl sm:text-4xl font-extrabold text-ink tracking-tight">
-          Live Video & Text Chat
-        </h1>
-        <p className="text-sm sm:text-base text-ink-secondary max-w-md mx-auto leading-relaxed">
-          Meet new people worldwide through fast, moderated one-to-one chat — no sign-up page required.
-        </p>
-      </div>
-
-      {/* Mode Selection Buttons: [ Text ] or [ Video ] */}
-      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-        <button
-          type="button"
-          disabled={launchingMode !== null}
-          onClick={() => handleEnterChat('text')}
-          className="inline-flex items-center justify-center gap-2.5 min-w-[144px] min-h-[50px] px-7 py-3 rounded-2xl border-2 border-accent-500/85 bg-white/90 backdrop-blur-md text-accent-700 font-display font-bold text-base shadow-glass-sm hover:bg-white hover:-translate-y-0.5 transition-all disabled:opacity-60"
-        >
-          {launchingMode === 'text' ? (
-            <Loader2 className="w-5 h-5 animate-spin" />
-          ) : (
-            <MessageSquare className="w-5 h-5" />
-          )}
-          <span>Text</span>
-        </button>
-
-        <span className="text-sm text-ink-secondary px-1">or</span>
-
-        <button
-          type="button"
-          disabled={launchingMode !== null}
-          onClick={() => handleEnterChat('video')}
-          className="inline-flex items-center justify-center gap-2.5 min-w-[152px] min-h-[50px] px-7 py-3 rounded-2xl bg-gradient-to-b from-accent-500 to-accent-600 text-white font-display font-bold text-base shadow-accent-soft hover:from-accent-600 hover:to-accent-700 hover:-translate-y-0.5 transition-all disabled:opacity-60"
-        >
-          {launchingMode === 'video' ? (
-            <Loader2 className="w-5 h-5 animate-spin" />
-          ) : (
-            <Video className="w-5 h-5" />
-          )}
-          <span>Video</span>
-        </button>
-      </div>
-
-      {/* Interest Tags Pill Input + Language Picker */}
-      <div className="max-w-lg mx-auto space-y-2.5">
-        <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-white/90 backdrop-blur-md border border-white/90 shadow-glass-sm focus-within:border-accent-400 focus-within:bg-white focus-within:ring-4 focus-within:ring-accent-500/15 transition-all">
-          <Tag className="w-4 h-4 text-ink-secondary shrink-0" aria-hidden="true" />
+        <div className="relative flex flex-wrap items-center gap-2 px-3.5 py-2.5 rounded-[18px] bg-white/90 backdrop-blur-md border border-white/90 shadow-glass-sm focus-within:border-accent-400 focus-within:bg-white focus-within:ring-4 focus-within:ring-accent-500/15 transition-all">
+          <Tag className="w-4 h-4 text-accent-500 shrink-0" aria-hidden="true" />
 
           {interests.map((tag) => (
             <span
@@ -175,21 +214,34 @@ export function ChatEntryPortal() {
             </span>
           ))}
 
-          <input
-            type="text"
-            value={tagInput}
-            onChange={(e) => setTagInput(e.target.value)}
-            onKeyDown={handleTagKeyDown}
-            placeholder={interests.length === 0 ? 'Add interests (e.g. telugu, music)…' : 'Add tag + Enter'}
-            aria-label="Add matching interests"
-            className="flex-1 min-w-[120px] bg-transparent text-sm text-ink placeholder:text-ink-secondary/70 focus:outline-none"
-          />
+          <div className="relative flex-1 min-w-[160px] flex items-center">
+            <input
+              type="text"
+              value={tagInput}
+              onFocus={() => setInputFocused(true)}
+              onBlur={() => setInputFocused(false)}
+              onChange={(e) => setTagInput(e.target.value)}
+              onKeyDown={handleTagKeyDown}
+              placeholder={inputFocused ? 'Add interest + Enter (e.g. telugu, music)…' : ''}
+              aria-label="Add matching interests"
+              className="w-full bg-transparent text-sm text-ink placeholder:text-ink-secondary/70 focus:outline-none py-1"
+            />
+            {!tagInput && !inputFocused && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 flex items-center text-xs sm:text-sm text-ink-secondary/80 truncate max-w-full"
+              >
+                {typedText}
+                <span className="ml-0.5 inline-block w-[2px] h-4 bg-ink animate-pulse" />
+              </span>
+            )}
+          </div>
 
           <select
             aria-label="Preferred language"
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
-            className="rounded-xl bg-cream/95 border border-white/85 shadow-glass-sm px-2.5 py-1 text-xs font-medium text-ink focus:outline-none focus:border-accent-500"
+            className="rounded-xl bg-cream/95 border border-white/85 shadow-glass-sm px-2.5 py-1.5 text-xs font-semibold text-ink focus:outline-none focus:border-accent-500"
           >
             {QUICK_LANGUAGES.map((l) => (
               <option key={l.code || 'any'} value={l.code}>
@@ -199,72 +251,88 @@ export function ChatEntryPortal() {
           </select>
         </div>
 
-        {/* 18+ Toggle Switch Pill */}
-        <div
-          className={`flex items-center justify-center gap-3 px-4 py-2.5 rounded-2xl border transition-all ${
-            error && !adultConfirmed
-              ? 'bg-red-50/90 border-red-300'
-              : 'bg-cream/85 border-border'
-          }`}
-        >
-          <button
-            type="button"
-            role="switch"
-            aria-checked={adultConfirmed}
-            aria-label="Confirm I am 18 or older and accept the User Agreement"
-            onClick={() => {
-              setAdultConfirmed((v) => !v);
-              setError('');
-            }}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
-              adultConfirmed ? 'bg-accent-600' : 'bg-cement-400'
+        {/* Bottom Controls Strip: 18+ Switch + Quick Launch [Text] / [Video] */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+          <div
+            className={`flex items-center gap-2.5 px-3.5 py-2 rounded-2xl border transition-all ${
+              error && !adultConfirmed
+                ? 'bg-red-50/90 border-red-300'
+                : 'bg-cream/90 border-white/85 shadow-glass-sm'
             }`}
           >
-            <span
-              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${
-                adultConfirmed ? 'translate-x-5' : 'translate-x-0'
+            <button
+              type="button"
+              role="switch"
+              aria-checked={adultConfirmed}
+              aria-label="Confirm I am 18 or older and accept the User Agreement"
+              onClick={() => {
+                setAdultConfirmed((v) => !v);
+                setError('');
+              }}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
+                adultConfirmed ? 'bg-accent-500' : 'bg-cement-400'
               }`}
-            />
-          </button>
-          <span className="text-xs sm:text-sm text-ink text-left">
-            I confirm that I am <strong>18+</strong> and accept the{' '}
-            <Link to="/terms" className="text-accent-700 font-semibold hover:underline">
-              User Agreement
-            </Link>.
-          </span>
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${
+                  adultConfirmed ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+            <span className="text-xs text-ink text-left leading-snug">
+              I confirm <strong>18+</strong> &amp; accept{' '}
+              <Link to="/terms" className="text-accent-700 font-semibold hover:underline">
+                User Agreement
+              </Link>
+            </span>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={launchingMode !== null}
+              onClick={() => handleEnterChat('text')}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full border border-white/90 bg-white/90 backdrop-blur-md text-ink font-display font-bold text-sm shadow-glass-sm hover:bg-white hover:border-accent-300 transition-all disabled:opacity-60"
+            >
+              {launchingMode === 'text' ? (
+                <Loader2 className="w-4 h-4 animate-spin text-accent-500" />
+              ) : (
+                <MessageSquare className="w-4 h-4 text-accent-500" />
+              )}
+              <span>Text</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={launchingMode !== null}
+              onClick={() => handleEnterChat('video')}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-b from-accent-500 to-accent-600 text-white font-display font-bold text-sm shadow-accent-soft hover:from-accent-600 hover:to-accent-700 hover:-translate-y-0.5 transition-all disabled:opacity-60"
+            >
+              {launchingMode === 'video' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Video className="w-4 h-4" />
+              )}
+              <span>Video</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
         {error && (
-          <p role="alert" className="text-xs font-medium text-red-700">
+          <p role="alert" className="text-xs font-medium text-red-700 text-center">
             {error}
           </p>
         )}
       </div>
 
-      {/* 4 Mini Cream White #F8F7F3 3D Floating Feature Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-2 text-center">
-        {FEATURE_TILES.map((item) => {
-          const Icon = item.icon;
-          return (
-            <div
-              key={item.title}
-              className="rounded-2xl bg-cream/90 backdrop-blur-md border border-white/90 p-4 shadow-glass-sm space-y-2 hover:shadow-glass hover:-translate-y-0.5 hover:border-accent-300/70 transition-all"
-            >
-              <div className="mx-auto w-9 h-9 rounded-xl bg-white/90 border border-white shadow-glass-sm flex items-center justify-center">
-                <Icon className="w-4 h-4 text-accent-500" aria-hidden="true" />
-              </div>
-              <h2 className="font-display text-xs sm:text-sm font-bold text-ink">{item.title}</h2>
-              <p className="text-[11px] text-ink-secondary leading-relaxed">{item.description}</p>
-            </div>
-          );
-        })}
-      </div>
+      {!compact && <PlatformFeatureCards />}
 
       {/* Optional Plus & Google Account Link Row */}
-      <div className="pt-2 border-t border-border/80 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-secondary">
+      <div className="pt-2 border-t border-white/80 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-secondary">
         <Link to="/membership" className="inline-flex items-center gap-1.5 font-medium text-accent-700 hover:underline">
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>Explore RandomVibz Plus (Badge & Girls-Only Filter)</span>
+          <Sparkles className="w-3.5 h-3.5 text-accent-500" />
+          <span>Explore RandomVibz Plus (Badge &amp; Girls-Only Filter)</span>
         </Link>
         {!isAuthenticated && (
           <Link to="/login" className="hover:text-ink underline">
@@ -274,4 +342,10 @@ export function ChatEntryPortal() {
       </div>
     </GlassCard>
   );
+}
+
+function cnCard(compact: boolean): string {
+  return compact
+    ? 'max-w-2xl mx-auto space-y-3 rounded-[22px] bg-white/85 backdrop-blur-2xl border border-white/90 shadow-glass-lg'
+    : 'max-w-3xl mx-auto space-y-6 rounded-[22px] bg-white/85 backdrop-blur-2xl border border-white/90 shadow-glass-lg';
 }
