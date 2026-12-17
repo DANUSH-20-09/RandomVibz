@@ -61,6 +61,41 @@ export const ReportStatus = {
 
 export type ReportStatus = typeof ReportStatus[keyof typeof ReportStatus];
 
+export const GenderOption = {
+  FEMALE: 'FEMALE',
+  MALE: 'MALE',
+  NON_BINARY: 'NON_BINARY',
+  UNSPECIFIED: 'UNSPECIFIED',
+} as const;
+
+export type GenderOption = typeof GenderOption[keyof typeof GenderOption];
+
+export const MembershipStatus = {
+  ACTIVE: 'ACTIVE',
+  CANCELED: 'CANCELED',
+  EXPIRED: 'EXPIRED',
+  PAST_DUE: 'PAST_DUE',
+} as const;
+
+export type MembershipStatus = typeof MembershipStatus[keyof typeof MembershipStatus];
+
+export const PaymentProvider = {
+  STRIPE: 'STRIPE',
+  RAZORPAY: 'RAZORPAY',
+} as const;
+
+export type PaymentProvider = typeof PaymentProvider[keyof typeof PaymentProvider];
+
+export const PaymentStatus = {
+  PENDING: 'PENDING',
+  SUCCEEDED: 'SUCCEEDED',
+  FAILED: 'FAILED',
+  REFUNDED: 'REFUNDED',
+  CANCELED: 'CANCELED',
+} as const;
+
+export type PaymentStatus = typeof PaymentStatus[keyof typeof PaymentStatus];
+
 // ============================================
 // Core Types
 // ============================================
@@ -68,6 +103,8 @@ export type ReportStatus = typeof ReportStatus[keyof typeof ReportStatus];
 export interface UserProfile {
   id: string;
   username: string;
+  displayName?: string | null;
+  bio?: string | null;
   avatarUrl: string | null;
   country: string | null;
   language: string;
@@ -75,12 +112,31 @@ export interface UserProfile {
   email?: string;
   createdAt?: string;
   isAdult?: boolean;
+  onboardingCompleted?: boolean;
+  gender?: GenderOption;
   role?: UserRole;
+  showCountry?: boolean;
+  showLanguage?: boolean;
+  allowRandomMatch?: boolean;
+  isPremium?: boolean;
+  premiumBadge?: boolean;
+}
+
+export interface RtcSessionDescriptionPayload {
+  type: 'offer' | 'pranswer' | 'answer' | 'rollback';
+  sdp?: string;
+}
+
+export interface RtcIceCandidatePayload {
+  candidate?: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+  usernameFragment?: string | null;
 }
 
 export interface VideoSignalPayload {
   type: 'offer' | 'answer' | 'ice-candidate' | 'end';
-  payload: RTCSessionDescriptionInit | RTCIceCandidateInit;
+  payload?: RtcSessionDescriptionPayload | RtcIceCandidatePayload | null;
 }
 
 // ============================================
@@ -107,13 +163,45 @@ export const GoogleAuthSchema = z.object({
 
 export const UpdateProfileSchema = z.object({
   username: z.string().min(3).max(30).regex(/^[a-zA-Z0-9_]+$/).optional(),
+  displayName: z.string().min(2).max(50).nullable().optional(),
+  bio: z.string().max(280).nullable().optional(),
   avatarUrl: z.string().url().nullable().optional(),
   country: z.string().length(2).nullable().optional(),
   language: z.string().min(2).max(5).optional(),
+  gender: z.nativeEnum(GenderOption).optional(),
   // Privacy settings
   showCountry: z.boolean().optional(),
   showLanguage: z.boolean().optional(),
   allowRandomMatch: z.boolean().optional(),
+});
+
+export const OnboardingSchema = z.object({
+  dateOfBirth: z.string().refine(val => !isNaN(Date.parse(val)), { message: 'Invalid date format' }),
+  acceptTerms: z.literal(true, { errorMap: () => ({ message: 'You must accept Terms and Safety Guidelines' }) }),
+  displayName: z.string().min(2).max(50).optional(),
+  country: z.string().length(2).optional(),
+  language: z.string().min(2).max(5).default('en'),
+  gender: z.nativeEnum(GenderOption).optional(),
+});
+
+export const ContactSubmissionSchema = z.object({
+  name: z.string().min(2).max(120),
+  email: z.string().email().max(255),
+  subject: z.string().min(3).max(180),
+  message: z.string().min(10).max(4000),
+});
+
+export const UpdateMembershipConfigSchema = z.object({
+  name: z.string().min(2).max(80).optional(),
+  description: z.string().min(5).max(500).optional(),
+  priceCentsUsd: z.number().int().min(100).max(100000).optional(),
+  pricePaiseInr: z.number().int().min(1000).max(10000000).optional(),
+  billingIntervalDays: z.number().int().min(1).max(365).optional(),
+  isActive: z.boolean().optional(),
+  premiumBadgeEnabled: z.boolean().optional(),
+  premiumAppearanceEnabled: z.boolean().optional(),
+  enhancedVideoEnabled: z.boolean().optional(),
+  girlsOnlyEnabled: z.boolean().optional(),
 });
 
 export const MatchPreferencesSchema = z.object({
@@ -139,6 +227,9 @@ export type UpdateProfileInput = z.infer<typeof UpdateProfileSchema>;
 export type MatchPreferences = z.infer<typeof MatchPreferencesSchema>;
 export type ReportUserInput = z.infer<typeof ReportUserSchema>;
 export type BlockUserInput = z.infer<typeof BlockUserSchema>;
+export type OnboardingInput = z.infer<typeof OnboardingSchema>;
+export type ContactSubmissionInput = z.infer<typeof ContactSubmissionSchema>;
+export type UpdateMembershipConfigInput = z.infer<typeof UpdateMembershipConfigSchema>;
 
 // ============================================
 // WebSocket Message Types

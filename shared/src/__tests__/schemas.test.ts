@@ -1,0 +1,98 @@
+import { describe, it, expect } from 'vitest';
+import {
+  GoogleAuthSchema,
+  OnboardingSchema,
+  UpdateProfileSchema,
+  ContactSubmissionSchema,
+  UpdateMembershipConfigSchema,
+  VideoSignalMessage,
+  GenderOption,
+} from '../index.js';
+
+describe('@randomvibz/shared schemas', () => {
+  it('validates GoogleAuthSchema and rejects missing credential', () => {
+    expect(GoogleAuthSchema.safeParse({ credential: 'token-123' }).success).toBe(true);
+    expect(GoogleAuthSchema.safeParse({}).success).toBe(false);
+  });
+
+  it('requires acceptTerms to be true in OnboardingSchema', () => {
+    const valid = OnboardingSchema.safeParse({
+      dateOfBirth: '1998-05-12',
+      acceptTerms: true,
+      language: 'en',
+      gender: GenderOption.FEMALE,
+    });
+    expect(valid.success).toBe(true);
+
+    const rejected = OnboardingSchema.safeParse({
+      dateOfBirth: '1998-05-12',
+      acceptTerms: false,
+    });
+    expect(rejected.success).toBe(false);
+  });
+
+  it('validates UpdateProfileSchema displayName, bio, and privacy toggles', () => {
+    const parsed = UpdateProfileSchema.safeParse({
+      displayName: 'Aarav',
+      bio: 'Clean design enthusiast',
+      showCountry: false,
+      showLanguage: true,
+      allowRandomMatch: true,
+    });
+    expect(parsed.success).toBe(true);
+
+    const tooLongBio = UpdateProfileSchema.safeParse({
+      bio: 'a'.repeat(281),
+    });
+    expect(tooLongBio.success).toBe(false);
+  });
+
+  it('validates ContactSubmissionSchema', () => {
+    expect(
+      ContactSubmissionSchema.safeParse({
+        name: 'Priya',
+        email: 'priya@example.com',
+        subject: 'Membership question',
+        message: 'Hello, can I check my subscription renewal date?',
+      }).success
+    ).toBe(true);
+
+    expect(
+      ContactSubmissionSchema.safeParse({
+        name: 'P',
+        email: 'bad-email',
+        subject: 'Hi',
+        message: 'short',
+      }).success
+    ).toBe(false);
+  });
+
+  it('validates UpdateMembershipConfigSchema bounds', () => {
+    expect(
+      UpdateMembershipConfigSchema.safeParse({
+        priceCentsUsd: 999,
+        pricePaiseInr: 79900,
+        billingIntervalDays: 30,
+        girlsOnlyEnabled: true,
+      }).success
+    ).toBe(true);
+
+    expect(
+      UpdateMembershipConfigSchema.safeParse({
+        priceCentsUsd: 10,
+      }).success
+    ).toBe(false);
+  });
+
+  it('validates VideoSignalMessage without browser DOM globals', () => {
+    const res = VideoSignalMessage.safeParse({
+      type: 'VIDEO_SIGNAL',
+      sessionId: 'sess_1',
+      signal: {
+        type: 'offer',
+        payload: { type: 'offer', sdp: 'v=0...' },
+      },
+    });
+    expect(res.success).toBe(true);
+  });
+});

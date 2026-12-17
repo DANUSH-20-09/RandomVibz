@@ -59,30 +59,80 @@ enum ReportStatus {
   DISMISSED
 }
 
+enum GenderOption {
+  FEMALE
+  MALE
+  NON_BINARY
+  UNSPECIFIED
+}
+
+enum MembershipStatus {
+  ACTIVE
+  CANCELED
+  EXPIRED
+  PAST_DUE
+}
+
+enum PaymentProvider {
+  STRIPE
+  RAZORPAY
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+  CANCELED
+}
+
+enum ContactStatus {
+  OPEN
+  IN_REVIEW
+  RESOLVED
+}
+
+enum LogLevel {
+  INFO
+  WARN
+  ERROR
+  FATAL
+}
+
 // ============================================
 // Models
 // ============================================
 
 model User {
-  id              String    @id @default(cuid())
-  email           String    @unique
-  username        String    @unique
-  passwordHash    String?
-  googleId        String?   @unique
-  dateOfBirth     DateTime
-  isAdult         Boolean   @default(false)
-  country         String?   @db.Char(2)
-  language        String    @default("en") @db.VarChar(5)
-  avatarUrl       String?
-  status          UserStatus @default(OFFLINE)
-  isActive        Boolean   @default(true)
-  isSuspended     Boolean   @default(false)
-  suspendedAt     DateTime?
-  suspendedReason String?
-  role            UserRole  @default(USER)
-  lastActiveAt    DateTime  @default(now())
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  id                  String       @id @default(cuid())
+  email               String       @unique
+  username            String       @unique
+  displayName         String?      @db.VarChar(50)
+  bio                 String?      @db.VarChar(280)
+  passwordHash        String?
+  googleId            String?      @unique
+  dateOfBirth         DateTime?
+  isAdult             Boolean      @default(false)
+  onboardingCompleted Boolean      @default(false)
+  termsAcceptedAt     DateTime?
+  gender              GenderOption @default(UNSPECIFIED)
+  genderConsentAt     DateTime?
+  genderVerified      Boolean      @default(false)
+  country             String?      @db.Char(2)
+  language            String       @default("en") @db.VarChar(5)
+  avatarUrl           String?
+  showCountry         Boolean      @default(true)
+  showLanguage        Boolean      @default(true)
+  allowRandomMatch    Boolean      @default(true)
+  status              UserStatus   @default(OFFLINE)
+  isActive            Boolean      @default(true)
+  isSuspended         Boolean      @default(false)
+  suspendedAt         DateTime?
+  suspendedReason     String?
+  role                UserRole     @default(USER)
+  lastActiveAt        DateTime     @default(now())
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
 
   // Relations
   textSessionsAsUser1   TextSession[]     @relation("TextSessionUser1")
@@ -96,10 +146,14 @@ model User {
   devices               Device[]
   refreshTokens         RefreshToken[]
   premiumFeatures       PremiumFeatures?
+  membership            Membership?
+  payments              PaymentTransaction[]
   sentMessages          TextMessage[]     @relation("MessageSender")
 
   @@index([status])
   @@index([country])
+  @@index([language])
+  @@index([gender])
   @@index([isActive])
   @@index([createdAt])
 }
@@ -237,6 +291,96 @@ model PremiumFeatures {
   updatedAt          DateTime @updatedAt
 
   user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model MembershipConfig {
+  id                       String   @id @default(cuid())
+  slug                     String   @unique @default("randomvibz-plus")
+  name                     String   @default("RandomVibz Plus") @db.VarChar(80)
+  description              String   @default("Priority profile badge, enhanced video where supported, and verified matching preferences.") @db.Text
+  priceCentsUsd            Int      @default(999)
+  pricePaiseInr            Int      @default(79900)
+  currency                 String   @default("USD") @db.VarChar(3)
+  billingIntervalDays      Int      @default(30)
+  isActive                 Boolean  @default(true)
+  premiumBadgeEnabled      Boolean  @default(true)
+  premiumAppearanceEnabled Boolean  @default(true)
+  enhancedVideoEnabled     Boolean  @default(true)
+  girlsOnlyEnabled         Boolean  @default(true)
+  updatedAt                DateTime @updatedAt
+  updatedBy                String?
+}
+
+model Membership {
+  id                     String           @id @default(cuid())
+  userId                 String           @unique
+  status                 MembershipStatus @default(ACTIVE)
+  provider               PaymentProvider  @default(STRIPE)
+  externalCustomerId     String?
+  externalSubscriptionId String?          @unique
+  startedAt              DateTime         @default(now())
+  currentPeriodStart     DateTime         @default(now())
+  currentPeriodEnd       DateTime
+  cancelAtPeriodEnd      Boolean          @default(false)
+  canceledAt             DateTime?
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+
+  user                   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions           PaymentTransaction[]
+
+  @@index([status])
+  @@index([currentPeriodEnd])
+}
+
+model PaymentTransaction {
+  id                String          @id @default(cuid())
+  userId            String
+  membershipId      String?
+  provider          PaymentProvider
+  providerSessionId String?         @unique
+  providerPaymentId String?         @unique
+  amountCents       Int
+  currency          String          @db.VarChar(3)
+  status            PaymentStatus   @default(PENDING)
+  description       String?         @db.VarChar(255)
+  metadata          Json?
+  verifiedAt        DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  membership        Membership?     @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([membershipId])
+  @@index([status])
+}
+
+model ContactSubmission {
+  id        String        @id @default(cuid())
+  userId    String?
+  name      String        @db.VarChar(120)
+  email     String        @db.VarChar(255)
+  subject   String        @db.VarChar(180)
+  message   String        @db.Text
+  status    ContactStatus @default(OPEN)
+  createdAt DateTime      @default(now())
+
+  @@index([userId])
+  @@index([status, createdAt])
+}
+
+model SystemLog {
+  id        String   @id @default(cuid())
+  level     LogLevel @default(INFO)
+  source    String   @db.VarChar(64)
+  message   String   @db.Text
+  context   Json?
+  createdAt DateTime @default(now())
+
+  @@index([level, createdAt])
+  @@index([source, createdAt])
 }
 
 // ============================================

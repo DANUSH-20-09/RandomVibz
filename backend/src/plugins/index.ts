@@ -9,6 +9,7 @@ import { logger } from '../utils/logger.js';
 import { PrismaClient } from '@prisma/client';
 import Redis from 'ioredis';
 import { PubSubService } from '../services/pubsub.js';
+import { registerZodCompiler } from './zod.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -19,6 +20,9 @@ declare module 'fastify' {
 }
 
 export async function registerPlugins(app: FastifyInstance) {
+  // Zod validation & error formatting
+  registerZodCompiler(app);
+
   // CORS
   await app.register(cors, {
     origin: config.FRONTEND_URL,

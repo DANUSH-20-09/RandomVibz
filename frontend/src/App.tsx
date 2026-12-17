@@ -19,6 +19,7 @@ import { GuidelinesPage } from './pages/GuidelinesPage';
 import { AdminPage } from './pages/AdminPage';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { AdminRoute } from './components/AdminRoute';
+import { ErrorBoundary } from './components/ui';
 
 function AppRoutes() {
   const { isAuthenticated } = useAuth();
@@ -71,8 +72,10 @@ function AppRoutes() {
 
 export function App() {
   return (
-    <AuthProvider>
-      <AppRoutes />
-    </AuthProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }
