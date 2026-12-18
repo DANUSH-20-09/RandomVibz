@@ -616,6 +616,11 @@ export function VideoChatPage() {
               ref={remoteVideoRef}
               autoPlay
               playsInline
+              onPlaying={() => {
+                if (callStateRef.current === 'connecting_peer' || callStateRef.current === 'reconnecting') {
+                  updateCallState('connected');
+                }
+              }}
               className={cn(
                 'w-full h-full object-cover transition-opacity duration-300',
                 callState === 'connected' || callState === 'reconnecting' ? 'opacity-100' : 'opacity-0'

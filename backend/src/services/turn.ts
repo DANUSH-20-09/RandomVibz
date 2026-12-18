@@ -20,21 +20,32 @@ export class TurnCredentialService {
   private static readonly USERNAME_PREFIX = 'rv';
 
   /**
-   * Generate ephemeral coturn REST credentials (HMAC-SHA1) with clean STUN/TURN URL handling.
+   * Generate static TURN credentials (e.g., Metered OpenRelay / managed TURN) or
+   * ephemeral coturn REST HMAC-SHA1 credentials when TURN_USERNAME is not fixed.
    */
   static generateCredentials(userId: string): TurnCredentials {
-    const timestamp = Math.floor(Date.now() / 1000) + this.TTL_SECONDS;
-    const username = `${this.USERNAME_PREFIX}:${timestamp}:${userId}`;
+    const configuredUsername = config.TURN_USERNAME?.trim();
+    const configuredCredential = config.TURN_CREDENTIAL?.trim();
 
-    const turnSecret = config.TURN_CREDENTIAL;
-    if (!turnSecret && config.NODE_ENV === 'production') {
-      logger.warn('TURN_CREDENTIAL is missing in production; WebRTC NAT traversal may be limited');
+    let username: string;
+    let credential: string;
+
+    if (configuredUsername) {
+      username = configuredUsername;
+      credential = configuredCredential || '';
+    } else {
+      const timestamp = Math.floor(Date.now() / 1000) + this.TTL_SECONDS;
+      username = `${this.USERNAME_PREFIX}:${timestamp}:${userId}`;
+
+      if (!configuredCredential && config.NODE_ENV === 'production') {
+        logger.warn('TURN_CREDENTIAL is missing in production; WebRTC NAT traversal over 5G/CGNAT may be limited');
+      }
+
+      credential = crypto
+        .createHmac('sha1', configuredCredential || 'dev-turn-secret')
+        .update(username)
+        .digest('base64');
     }
-
-    const credential = crypto
-      .createHmac('sha1', turnSecret || 'dev-turn-secret')
-      .update(username)
-      .digest('base64');
 
     const configuredUrls = (config.TURN_URLS || '')
       .split(',')

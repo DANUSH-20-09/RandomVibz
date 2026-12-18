@@ -59,5 +59,22 @@ describe('TurnCredentialService', () => {
       const isValid = TurnCredentialService.validateCredentials('invalid', 'credential');
       expect(isValid).toBe(false);
     });
+
+    it('uses static TURN_USERNAME and TURN_CREDENTIAL verbatim when both are configured', async () => {
+      vi.resetModules();
+      vi.doMock('../../config.js', () => ({
+        config: {
+          NODE_ENV: 'production',
+          TURN_USERNAME: 'openrelay_user_123',
+          TURN_CREDENTIAL: 'openrelay_pass_456',
+          TURN_URLS: 'turn:relay.metered.ca:80,turns:relay.metered.ca:443?transport=tcp',
+        },
+      }));
+      const { TurnCredentialService: FreshTurn } = await import('../turn.js');
+      const creds = FreshTurn.generateCredentials('user-123');
+      expect(creds.username).toBe('openrelay_user_123');
+      expect(creds.credential).toBe('openrelay_pass_456');
+      expect(creds.urls).toContain('turns:relay.metered.ca:443?transport=tcp');
+    });
   });
 });

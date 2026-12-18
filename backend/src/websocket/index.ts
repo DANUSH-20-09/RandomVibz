@@ -40,6 +40,8 @@ const SIGNAL_TYPE_MAP: Record<'offer' | 'answer' | 'ice-candidate' | 'end', Sign
   end: SignalType.END,
 };
 
+const activeVideoPeers = new Map<string, { user1Id: string; user2Id: string }>();
+
 function setupPubSubListeners(
   pubsub: PubSubService,
   activeConnections: Map<string, AuthenticatedWebSocket>,
@@ -56,13 +58,22 @@ function setupPubSubListeners(
     const data = payload as {
       sessionId: string;
       targetUserId: string;
+      callerId?: string;
       partner: ServerMessage & { type: 'MATCH_FOUND' };
       isVideo: boolean;
       isInitiator: boolean;
     } & { partnerProfile: Extract<ServerMessage, { type: 'MATCH_FOUND' }>['partner'] };
 
+    if (data.isVideo && data.callerId) {
+      activeVideoPeers.set(data.sessionId, {
+        user1Id: data.callerId,
+        user2Id: data.targetUserId,
+      });
+    }
+
     const ws = activeConnections.get(data.targetUserId);
     if (ws) {
+      clearMatchRetryTimer(ws);
       ws.activeSessionId = data.sessionId;
       ws.activeMode = data.isVideo ? 'video' : 'text';
       send(ws, {
@@ -604,10 +615,18 @@ async function attemptMatch(
     isInitiator: true,
   });
 
+  if (isVideo) {
+    activeVideoPeers.set(match.sessionId, {
+      user1Id: userId,
+      user2Id: match.partnerId,
+    });
+  }
+
   // Notify partner across local or sibling instance (`isInitiator: false`)
   await pubsub.publish(PUBSUB_CHANNELS.MATCH_FOUND, {
     sessionId: match.sessionId,
     targetUserId: match.partnerId,
+    callerId: userId,
     partnerProfile: match.callerProfile,
     isVideo,
     isInitiator: false,
@@ -856,6 +875,7 @@ async function endSessionAndNotify(
   if (session.user1Id !== userId && session.user2Id !== userId) return;
 
   const partnerId = session.user1Id === userId ? session.user2Id : session.user1Id;
+  activeVideoPeers.delete(sessionId);
   await matchingService.endSession(sessionId, Boolean(videoSession), userId);
 
   const channel = disconnectedStyle
@@ -876,44 +896,59 @@ async function handleVideoSignal(
 ) {
   const userId = ws.userId!;
 
-  const session = await fastify.prisma.videoSession.findUnique({
-    where: { id: message.sessionId },
-    select: { user1Id: true, user2Id: true, status: true },
-  });
+  let participants = activeVideoPeers.get(message.sessionId);
+  if (!participants) {
+    const session = await fastify.prisma.videoSession.findUnique({
+      where: { id: message.sessionId },
+      select: { user1Id: true, user2Id: true, status: true },
+    });
 
-  if (
-    !session ||
-    session.status === SessionStatus.ENDED ||
-    (session.user1Id !== userId && session.user2Id !== userId)
-  ) {
-    send(ws, { type: 'ERROR', code: 'SESSION_NOT_FOUND', message: 'Video session is not active' });
+    if (!session || session.status === SessionStatus.ENDED) {
+      send(ws, { type: 'ERROR', code: 'SESSION_NOT_FOUND', message: 'Video session is not active' });
+      return;
+    }
+    participants = { user1Id: session.user1Id, user2Id: session.user2Id };
+    activeVideoPeers.set(message.sessionId, participants);
+  }
+
+  if (participants.user1Id !== userId && participants.user2Id !== userId) {
+    send(ws, { type: 'ERROR', code: 'FORBIDDEN', message: 'Not a participant in this session' });
     return;
   }
 
-  const mappedSignalType = SIGNAL_TYPE_MAP[message.signal.type];
-  await fastify.prisma.videoSignal.create({
-    data: {
-      sessionId: message.sessionId,
-      fromUserId: userId,
-      type: mappedSignalType,
-      payload: (message.signal.payload ?? {}) as object,
-    },
-  });
+  const partnerId = participants.user1Id === userId ? participants.user2Id : participants.user1Id;
 
-  if (message.signal.type === 'answer' && session.status === SessionStatus.CONNECTING) {
-    await fastify.prisma.videoSession.update({
-      where: { id: message.sessionId },
-      data: { status: SessionStatus.ACTIVE, connectedAt: new Date() },
-    });
-  }
-
-  const partnerId = session.user1Id === userId ? session.user2Id : session.user1Id;
+  // Relay WebRTC offer / answer / ICE immediately over Redis without waiting for Postgres writes
   await pubsub.publish(PUBSUB_CHANNELS.VIDEO_SIGNAL, {
     sessionId: message.sessionId,
     recipientId: partnerId,
     fromUserId: userId,
     signal: message.signal,
   });
+
+  // Record SDP/session transitions asynchronously so remote DB RTT never stalls ICE gathering
+  if (message.signal.type !== 'ice-candidate') {
+    const mappedSignalType = SIGNAL_TYPE_MAP[message.signal.type];
+    void fastify.prisma.videoSignal
+      .create({
+        data: {
+          sessionId: message.sessionId,
+          fromUserId: userId,
+          type: mappedSignalType,
+          payload: (message.signal.payload ?? {}) as object,
+        },
+      })
+      .catch((err) => logger.warn({ err, sessionId: message.sessionId }, 'Async videoSignal log failed'));
+
+    if (message.signal.type === 'answer') {
+      void fastify.prisma.videoSession
+        .updateMany({
+          where: { id: message.sessionId, status: SessionStatus.CONNECTING },
+          data: { status: SessionStatus.ACTIVE, connectedAt: new Date() },
+        })
+        .catch((err) => logger.warn({ err, sessionId: message.sessionId }, 'Async videoSession active update failed'));
+    }
+  }
 }
 
 async function handleReportUser(
