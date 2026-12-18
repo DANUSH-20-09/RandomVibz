@@ -186,4 +186,82 @@ describe('MatchingService', () => {
     const match = await matchingService.findMatch('user-1', {}, false);
     expect(match).toBeNull();
   });
+
+  it('progressively relaxes vibe tags after 8s and language after 10s while scoring shared vibes higher', async () => {
+    const kv = new Map<string, string>();
+    const zsets = new Map<string, string[]>();
+    const sets = new Map<string, Set<string>>();
+
+    mockRedis.get.mockImplementation(async (key: string) => kv.get(key) ?? null);
+    mockRedis.set.mockImplementation(async (key: string, val: string, _ex?: string, _ttl?: number, nx?: string) => {
+      if (nx === 'NX' && kv.has(key)) return null;
+      kv.set(key, val);
+      return 'OK';
+    });
+    mockRedis.del.mockImplementation(async (...keys: string[]) => {
+      for (const k of keys) kv.delete(k);
+      return 1;
+    });
+    mockRedis.zadd.mockImplementation(async (key: string, _score: number, member: string) => {
+      const arr = zsets.get(key) || [];
+      if (!arr.includes(member)) arr.push(member);
+      zsets.set(key, arr);
+      return 1;
+    });
+    mockRedis.zrem.mockImplementation(async (key: string, member: string) => {
+      const arr = zsets.get(key) || [];
+      zsets.set(key, arr.filter((m) => m !== member));
+      return 1;
+    });
+    mockRedis.zrange.mockImplementation(async (key: string) => [...(zsets.get(key) || [])]);
+    mockRedis.smembers.mockImplementation(async (key: string) => [...(sets.get(key) || [])]);
+    mockRedis.sadd.mockImplementation(async (key: string, ...members: string[]) => {
+      const s = sets.get(key) || new Set<string>();
+      members.forEach((m) => s.add(m));
+      sets.set(key, s);
+      return 1;
+    });
+
+    mockPrisma.user.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      username: where.id,
+      displayName: where.id,
+      country: 'IN',
+      gender: 'UNSPECIFIED',
+      isActive: true,
+      isSuspended: false,
+      membership: null,
+    }));
+    mockPrisma.textSession.create.mockResolvedValue({ id: 'session-relaxed-1' });
+    mockPrisma.user.updateMany.mockResolvedValue({ count: 2 });
+
+    const baseTime = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(baseTime);
+
+    try {
+      await matchingService.joinQueue('u-te-music', { language: 'te', interests: ['music'] }, false);
+      await matchingService.joinQueue('u-te-gaming', { language: 'te', interests: ['gaming'] }, false);
+      await matchingService.joinQueue('u-en-gaming', { language: 'en', interests: ['gaming'] }, false);
+
+      // t=0: strict vibes + language -> u-te-music does not match u-te-gaming or u-en-gaming
+      const t0Match = await matchingService.findMatch('u-te-music', { language: 'te', interests: ['music'] }, false);
+      expect(t0Match).toBeNull();
+
+      // t=+8.5s: vibes relax for same language ('te'), still excludes 'en'
+      nowSpy.mockReturnValue(baseTime + 8500);
+      const t8Match = await matchingService.findMatch('u-te-music', { language: 'te', interests: ['music'] }, false);
+      expect(t8Match).not.toBeNull();
+      expect(t8Match.partnerId).toBe('u-te-gaming');
+
+      // Put u-te-only and u-en-gaming and advance past 10s so language fallback unlocks
+      nowSpy.mockReturnValue(baseTime);
+      await matchingService.joinQueue('u-te-solo', { language: 'te' }, false);
+      nowSpy.mockReturnValue(baseTime + 10_500);
+      const t10Match = await matchingService.findMatch('u-te-solo', { language: 'te' }, false);
+      expect(t10Match).not.toBeNull();
+      expect(t10Match.partnerId).toBe('u-en-gaming');
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
 });

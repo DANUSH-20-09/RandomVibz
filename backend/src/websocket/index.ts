@@ -15,6 +15,7 @@ import { SessionStatus, SignalType } from '@prisma/client';
 import { config } from '../config.js';
 import { MatchingService } from '../services/matching.js';
 import { PubSubService, PUBSUB_CHANNELS } from '../services/pubsub.js';
+import { evaluateReportThreshold, sanitizeChatText } from '../services/moderation.js';
 import { logger } from '../utils/logger.js';
 
 interface AuthenticatedWebSocket extends WebSocket {
@@ -23,6 +24,8 @@ interface AuthenticatedWebSocket extends WebSocket {
   activeSessionId?: string;
   activeMode?: 'text' | 'video';
   presenceId?: string;
+  matchRetryTimer?: ReturnType<typeof setInterval>;
+  messageTimestamps?: number[];
 }
 
 interface SavedQueuePref {
@@ -130,6 +133,18 @@ function setupPubSubListeners(
       sendToUser(data.recipientId, {
         type: 'PARTNER_DISCONNECTED',
         sessionId: data.sessionId,
+      });
+    }
+  });
+
+  void pubsub.subscribe(PUBSUB_CHANNELS.TYPING, (payload) => {
+    const data = payload as { sessionId: string; recipientId: string; isTyping: boolean };
+    const ws = activeConnections.get(data.recipientId);
+    if (ws && (!ws.activeSessionId || ws.activeSessionId === data.sessionId)) {
+      send(ws, {
+        type: 'PARTNER_TYPING',
+        sessionId: data.sessionId,
+        isTyping: Boolean(data.isTyping),
       });
     }
   });
@@ -359,6 +374,7 @@ export function setupWebSocket(app: FastifyInstance) {
 
         connection.on('close', async () => {
           clearInterval(heartbeatInterval);
+          clearMatchRetryTimer(connection);
           if (activeConnections.get(user.id) === connection) {
             activeConnections.delete(user.id);
             broadcastOnlineCount();
@@ -408,6 +424,7 @@ async function handleMessage(
       break;
 
     case 'LEAVE_QUEUE':
+      clearMatchRetryTimer(ws);
       await matchingService.leaveQueue(ws.userId!);
       send(ws, { type: 'SESSION_ENDED', sessionId: '' });
       break;
@@ -416,11 +433,20 @@ async function handleMessage(
       await handleTextMessage(ws, message, fastify, pubsub);
       break;
 
+    case 'TYPING_START':
+      await handleTypingEvent(ws, message.sessionId, true, fastify, pubsub);
+      break;
+
+    case 'TYPING_STOP':
+      await handleTypingEvent(ws, message.sessionId, false, fastify, pubsub);
+      break;
+
     case 'NEXT_USER':
       await handleNextUser(ws, message.sessionId, fastify, matchingService, savedPreferences, pubsub);
       break;
 
     case 'END_SESSION':
+      clearMatchRetryTimer(ws);
       await endSessionAndNotify(ws.activeSessionId || message.sessionId, ws.userId!, false, fastify, matchingService, pubsub);
       ws.activeSessionId = undefined;
       send(ws, { type: 'SESSION_ENDED', sessionId: message.sessionId });
@@ -431,7 +457,7 @@ async function handleMessage(
       break;
 
     case 'REPORT_USER':
-      await handleReportUser(ws, message, fastify);
+      await handleReportUser(ws, message, fastify, matchingService, pubsub);
       break;
 
     case 'BLOCK_USER':
@@ -500,8 +526,12 @@ async function attemptMatch(
   pubsub: PubSubService
 ) {
   const match = await matchingService.findMatch(userId, preferences, isVideo);
-  if (!match) return;
+  if (!match) {
+    startMatchRetryTimer(callerWs, userId, preferences, isVideo, matchingService, pubsub);
+    return;
+  }
 
+  clearMatchRetryTimer(callerWs);
   callerWs.activeSessionId = match.sessionId;
   callerWs.activeMode = isVideo ? 'video' : 'text';
 
@@ -524,6 +554,95 @@ async function attemptMatch(
   });
 }
 
+function clearMatchRetryTimer(ws: AuthenticatedWebSocket) {
+  if (ws.matchRetryTimer) {
+    clearInterval(ws.matchRetryTimer);
+    ws.matchRetryTimer = undefined;
+  }
+}
+
+function startMatchRetryTimer(
+  ws: AuthenticatedWebSocket,
+  userId: string,
+  preferences: MatchPreferences,
+  isVideo: boolean,
+  matchingService: MatchingService,
+  pubsub: PubSubService
+) {
+  if (ws.matchRetryTimer) return;
+  ws.matchRetryTimer = setInterval(async () => {
+    if (ws.readyState !== WebSocket.OPEN || ws.activeSessionId) {
+      clearMatchRetryTimer(ws);
+      return;
+    }
+    try {
+      const stillQueued = await matchingService.isInQueue(userId);
+      if (!stillQueued) {
+        clearMatchRetryTimer(ws);
+        return;
+      }
+      const match = await matchingService.findMatch(userId, preferences, isVideo);
+      if (!match) return;
+
+      clearMatchRetryTimer(ws);
+      ws.activeSessionId = match.sessionId;
+      ws.activeMode = isVideo ? 'video' : 'text';
+
+      send(ws, {
+        type: 'MATCH_FOUND',
+        sessionId: match.sessionId,
+        partner: match.partnerProfile,
+        isVideo,
+        isInitiator: true,
+      });
+
+      await pubsub.publish(PUBSUB_CHANNELS.MATCH_FOUND, {
+        sessionId: match.sessionId,
+        targetUserId: match.partnerId,
+        partnerProfile: match.callerProfile,
+        isVideo,
+        isInitiator: false,
+      });
+    } catch (err) {
+      logger.debug({ err, userId }, 'Match sweep tick skipped cleanly');
+    }
+  }, 2000);
+}
+
+async function handleTypingEvent(
+  ws: AuthenticatedWebSocket,
+  sessionId: string,
+  isTyping: boolean,
+  fastify: FastifyInstance,
+  pubsub: PubSubService
+) {
+  const userId = ws.userId;
+  if (!userId || !sessionId || ws.activeSessionId !== sessionId) return;
+
+  const textSession = await fastify.prisma.textSession.findUnique({
+    where: { id: sessionId },
+    select: { user1Id: true, user2Id: true, status: true },
+  });
+
+  if (textSession && textSession.status === SessionStatus.ACTIVE) {
+    if (textSession.user1Id !== userId && textSession.user2Id !== userId) return;
+    const partnerId = textSession.user1Id === userId ? textSession.user2Id : textSession.user1Id;
+    await pubsub.publish(PUBSUB_CHANNELS.TYPING, { sessionId, recipientId: partnerId, isTyping });
+    return;
+  }
+
+  const videoSession = await fastify.prisma.videoSession.findUnique({
+    where: { id: sessionId },
+    select: { user1Id: true, user2Id: true, status: true },
+  });
+
+  if (videoSession && videoSession.status !== SessionStatus.ENDED) {
+    if (videoSession.user1Id !== userId && videoSession.user2Id !== userId) return;
+    const partnerId = videoSession.user1Id === userId ? videoSession.user2Id : videoSession.user1Id;
+    await pubsub.publish(PUBSUB_CHANNELS.TYPING, { sessionId, recipientId: partnerId, isTyping });
+  }
+}
+
 async function handleTextMessage(
   ws: AuthenticatedWebSocket,
   message: Extract<ClientMessage, { type: 'TEXT_MESSAGE' }>,
@@ -531,7 +650,20 @@ async function handleTextMessage(
   pubsub: PubSubService
 ) {
   const userId = ws.userId!;
-  const trimmed = message.content.trim();
+  const now = Date.now();
+  const recent = (ws.messageTimestamps ?? []).filter((ts) => now - ts < 10_000);
+  if (recent.length >= 20) {
+    send(ws, {
+      type: 'ERROR',
+      code: 'RATE_LIMITED',
+      message: 'You are sending messages too quickly. Please pause briefly.',
+    });
+    return;
+  }
+  recent.push(now);
+  ws.messageTimestamps = recent;
+
+  const trimmed = sanitizeChatText(message.content);
   if (!trimmed) return;
 
   // Check active TextSession first, then active VideoSession (supports side-by-side chat during video calls)
@@ -727,7 +859,9 @@ async function handleVideoSignal(
 async function handleReportUser(
   ws: AuthenticatedWebSocket,
   message: Extract<ClientMessage, { type: 'REPORT_USER' }>,
-  fastify: FastifyInstance
+  fastify: FastifyInstance,
+  matchingService: MatchingService,
+  pubsub: PubSubService
 ) {
   const userId = ws.userId!;
   if (message.targetId === userId) {
@@ -743,6 +877,18 @@ async function handleReportUser(
       description: message.description,
     },
   });
+
+  const modResult = await evaluateReportThreshold(fastify.prisma, message.targetId);
+  if (modResult.autoSuspended) {
+    const endedSessionId = await matchingService.blockUser(userId, message.targetId);
+    if (endedSessionId) {
+      ws.activeSessionId = undefined;
+      await pubsub.publish(PUBSUB_CHANNELS.PARTNER_DISCONNECTED, {
+        sessionId: endedSessionId,
+        recipientId: message.targetId,
+      });
+    }
+  }
 
   send(ws, { type: 'USER_REPORTED', reportId: report.id });
 }

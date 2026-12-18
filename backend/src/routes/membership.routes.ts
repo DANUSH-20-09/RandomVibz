@@ -85,31 +85,45 @@ export async function registerMembershipRoutes(app: FastifyInstance) {
   );
 
   // Verify completed gateway payment strictly on server before activating membership
+  const verifyHandler = async (request: {
+    user?: { sub: string };
+    body: z.infer<typeof VerifyPaymentBodySchema>;
+  }) => {
+    const userId = request.user!.sub;
+    const body = request.body;
+
+    const membership =
+      body.provider === 'STRIPE'
+        ? await verifyStripePaymentForUser(app.prisma, userId, body.sessionId)
+        : await verifyRazorpayPaymentForUser(app.prisma, userId, {
+            orderId: body.orderId,
+            paymentId: body.paymentId,
+            signature: body.signature,
+          });
+
+    const status = await getMembershipStatusForUser(app.prisma, userId);
+    return {
+      success: true,
+      data: { ...status, membership: status.membership ?? membership },
+    };
+  };
+
   app.post<{ Body: z.infer<typeof VerifyPaymentBodySchema> }>(
     '/api/payments/verify',
     {
       preHandler: requireAdult,
       schema: { body: VerifyPaymentBodySchema },
     },
-    async (request) => {
-      const userId = request.user!.sub;
-      const body = request.body;
+    verifyHandler
+  );
 
-      const membership =
-        body.provider === 'STRIPE'
-          ? await verifyStripePaymentForUser(app.prisma, userId, body.sessionId)
-          : await verifyRazorpayPaymentForUser(app.prisma, userId, {
-              orderId: body.orderId,
-              paymentId: body.paymentId,
-              signature: body.signature,
-            });
-
-      const status = await getMembershipStatusForUser(app.prisma, userId);
-      return {
-        success: true,
-        data: { ...status, membership: status.membership ?? membership },
-      };
-    }
+  app.post<{ Body: z.infer<typeof VerifyPaymentBodySchema> }>(
+    '/api/membership/verify',
+    {
+      preHandler: requireAdult,
+      schema: { body: VerifyPaymentBodySchema },
+    },
+    verifyHandler
   );
 
   // Payment history for authenticated user

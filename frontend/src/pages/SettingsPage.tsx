@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { GlassCard, GlassButton, PageTransition } from '../components/ui';
+import { apiUrl } from '../utils/api';
 
 type TabId = 'account' | 'privacy' | 'blocked' | 'danger';
 
@@ -36,7 +37,7 @@ export function SettingsPage() {
   const { data: blockedUsers = [], isLoading: blockedLoading } = useQuery<BlockedUserItem[]>({
     queryKey: ['safety', 'blocked'],
     queryFn: async () => {
-      const res = await fetch('/api/safety/blocked', { credentials: 'include' });
+      const res = await fetch(apiUrl('/api/safety/blocked'), { credentials: 'include' });
       const json = await res.json();
       return json?.data?.blocked ?? [];
     },
@@ -59,7 +60,7 @@ export function SettingsPage() {
 
   const handleUnblock = async (targetId: string) => {
     try {
-      await fetch(`/api/safety/block/${targetId}`, {
+      await fetch(apiUrl(`/api/safety/block/${targetId}`), {
         method: 'DELETE',
         credentials: 'include',
       });
@@ -71,7 +72,7 @@ export function SettingsPage() {
   };
 
   const handleExport = () => {
-    window.location.href = '/api/user/export';
+    window.location.href = apiUrl('/api/user/export');
   };
 
   const handleDeleteAccount = async () => {

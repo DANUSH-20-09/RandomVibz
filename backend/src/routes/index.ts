@@ -13,16 +13,24 @@ export async function registerRoutes(app: FastifyInstance) {
   // Public Health Check
   app.get('/api/health', async () => ({
     status: 'ok',
+    onlineCount: app.getOnlineCount ? app.getOnlineCount() : 0,
     timestamp: new Date().toISOString(),
   }));
 
-  // Honest real-time online count (never fabricated)
-  app.get('/api/metrics/online', async () => ({
-    success: true,
-    data: {
-      onlineUsers: app.getOnlineCount ? app.getOnlineCount() : 0,
-    },
-  }));
+  // Honest real-time online count & public session aggregate (never fabricated)
+  app.get('/api/metrics/online', async () => {
+    const [textCount, videoCount] = await Promise.all([
+      app.prisma.textSession.count().catch(() => 0),
+      app.prisma.videoSession.count().catch(() => 0),
+    ]);
+    return {
+      success: true,
+      data: {
+        onlineUsers: app.getOnlineCount ? app.getOnlineCount() : 0,
+        totalChats: textCount + videoCount,
+      },
+    };
+  });
 
   // Domain Route Modules
   await registerAuthRoutes(app);

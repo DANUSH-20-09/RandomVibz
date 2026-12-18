@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { GeoLocationInfo } from '@randomvibz/shared';
+import { apiUrl } from '../utils/api';
 import {
   DEV_COUNTRY_STORAGE_KEY,
   checkIsDevEnvironment,
@@ -128,7 +129,7 @@ export function GeoProvider({ children }: { children: ReactNode }) {
       params.set('country', devCountryOverride);
     }
 
-    fetch(`/api/geo?${params.toString()}`, {
+    fetch(apiUrl(`/api/geo?${params.toString()}`), {
       signal: controller?.signal,
       headers: tz ? { 'x-timezone': tz } : undefined,
     })

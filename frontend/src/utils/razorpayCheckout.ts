@@ -1,3 +1,5 @@
+import { apiUrl } from './api';
+
 declare global {
   interface Window {
     Razorpay?: new (options: Record<string, unknown>) => {
@@ -94,7 +96,7 @@ export async function openRazorpayModal(params: RazorpayModalParams): Promise<vo
       razorpay_signature?: string;
     }) => {
       try {
-        const res = await fetch('/api/payments/verify', {
+        const res = await fetch(apiUrl('/api/payments/verify'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',

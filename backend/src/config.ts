@@ -33,8 +33,26 @@ const envSchema = z.object({
   TURN_USERNAME: z.string().optional(),
   TURN_CREDENTIAL: z.string().optional(),
 
-  // Frontend URL (for CORS & Checkout redirects)
-  FRONTEND_URL: z.string().url().default('http://localhost:5173'),
+  // Frontend URL(s) (comma-separated for multi-origin CORS & Checkout redirects)
+  FRONTEND_URL: z
+    .string()
+    .default('http://localhost:5173')
+    .refine(
+      (val) =>
+        val
+          .split(',')
+          .map((u) => u.trim())
+          .filter(Boolean)
+          .every((u) => {
+            try {
+              new URL(u);
+              return true;
+            } catch {
+              return false;
+            }
+          }),
+      'FRONTEND_URL must be one or more comma-separated valid URLs'
+    ),
 
   // Rate limiting
   RATE_LIMIT_MAX: z.coerce.number().default(100),

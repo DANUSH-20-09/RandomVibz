@@ -62,20 +62,26 @@ export function setAuthCookies(
   reply: FastifyReply,
   tokens: { accessToken: string; refreshToken: string }
 ) {
-  const isProd = config.NODE_ENV === 'production';
+  const configuredOrigins = config.FRONTEND_URL.split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  // Cross-origin Vercel + Render HTTPS requires SameSite=None + Secure; local HTTP uses Lax
+  const isHttpsProd =
+    config.NODE_ENV === 'production' && configuredOrigins.some((origin) => origin.startsWith('https://'));
+  const sameSiteMode: 'lax' | 'none' = isHttpsProd ? 'none' : 'lax';
 
   reply.setCookie('accessToken', tokens.accessToken, {
     httpOnly: true,
-    secure: isProd,
-    sameSite: 'lax',
+    secure: isHttpsProd,
+    sameSite: sameSiteMode,
     maxAge: 15 * 60,
     path: '/',
   });
 
   reply.setCookie('refreshToken', tokens.refreshToken, {
     httpOnly: true,
-    secure: isProd,
-    sameSite: 'lax',
+    secure: isHttpsProd,
+    sameSite: sameSiteMode,
     maxAge: 7 * 24 * 60 * 60,
     path: '/api/auth',
   });

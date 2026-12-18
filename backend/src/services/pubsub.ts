@@ -100,4 +100,5 @@ export const PUBSUB_CHANNELS = {
   USER_STATUS: 'user:status',
   MATCH_FOUND: 'match:found',
   PARTNER_DISCONNECTED: 'partner:disconnected',
+  TYPING: 'chat:typing',
 } as const;

@@ -144,4 +144,21 @@ describe('@randomvibz/shared schemas', () => {
     expect(ServerMessage.safeParse({ type: 'ONLINE_COUNT', count: 4 }).success).toBe(true);
     expect(ServerMessage.safeParse({ type: 'ONLINE_COUNT', count: -1 }).success).toBe(false);
   });
+
+  it('validates TYPING_START, TYPING_STOP, and PARTNER_TYPING realtime messages', () => {
+    const sid = '11111111-1111-4111-8111-111111111111';
+    expect(ClientMessage.safeParse({ type: 'TYPING_START', sessionId: sid }).success).toBe(true);
+    expect(ClientMessage.safeParse({ type: 'TYPING_STOP', sessionId: sid }).success).toBe(true);
+    expect(ClientMessage.safeParse({ type: 'TYPING_START', sessionId: '' }).success).toBe(false);
+
+    expect(
+      ServerMessage.safeParse({ type: 'PARTNER_TYPING', sessionId: sid, isTyping: true }).success
+    ).toBe(true);
+    expect(
+      ServerMessage.safeParse({ type: 'PARTNER_TYPING', sessionId: sid, isTyping: false }).success
+    ).toBe(true);
+    expect(
+      ServerMessage.safeParse({ type: 'PARTNER_TYPING', sessionId: sid, isTyping: 'yes' }).success
+    ).toBe(false);
+  });
 });

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ServerMessage } from '@randomvibz/shared';
 import { getPresenceClientId } from '../utils/presence';
+import { apiUrl, wsUrl } from '../utils/api';
 
 interface OnlineMetricsPayload {
   onlineUsers: number;
@@ -21,7 +22,7 @@ export function useOnlineCount(): number {
   const { data } = useQuery<OnlineMetricsPayload>({
     queryKey: ONLINE_QUERY_KEY,
     queryFn: async () => {
-      const res = await fetch('/api/metrics/online');
+      const res = await fetch(apiUrl('/api/metrics/online'));
       if (!res.ok) return { onlineUsers: 0 };
       const json = await res.json();
       return json?.data ?? { onlineUsers: 0 };
@@ -45,9 +46,8 @@ export function useOnlineCount(): number {
       if (cancelled) return;
 
       try {
-        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const clientId = encodeURIComponent(getPresenceClientId());
-        const ws = new WebSocket(`${protocol}//${window.location.host}/ws/presence?clientId=${clientId}`);
+        const ws = new WebSocket(wsUrl(`/ws/presence?clientId=${clientId}`));
         socket = ws;
 
         ws.addEventListener('open', () => {

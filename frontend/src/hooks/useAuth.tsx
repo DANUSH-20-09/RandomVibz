@@ -10,6 +10,7 @@ import {
   EmailRegisterInput,
 } from '@randomvibz/shared';
 import { getSavedDisplayName } from '../utils/displayName';
+import { apiUrl } from '../utils/api';
 
 interface AuthContextType {
   user: UserProfile | null;
@@ -32,7 +33,7 @@ const AuthContext = createContext<AuthContextType | null>(null);
 const API_BASE = '/api';
 
 async function fetchApi<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${API_BASE}${endpoint}`, {
+  const res = await fetch(apiUrl(`${API_BASE}${endpoint}`), {
     ...options,
     headers: {
       'Content-Type': 'application/json',

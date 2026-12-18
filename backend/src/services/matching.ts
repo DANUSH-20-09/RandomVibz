@@ -63,6 +63,9 @@ export class MatchingService {
   private static readonly USER_BLOCKED_BY_PREFIX = 'user:blocked_by';
   private static readonly USER_LAST_PARTNER_PREFIX = 'user:last_partner';
 
+  private static readonly VIBE_RELAX_MS = 8000;
+  private static readonly LANG_RELAX_MS = 10000;
+
   constructor(redis: Redis, prisma: PrismaClient) {
     this.redis = redis;
     this.prisma = prisma;
@@ -266,6 +269,22 @@ export class MatchingService {
       );
       const callerGirlsEligible = await this.isGirlsOnlyEligible(caller);
 
+      const callerMetaStr = await this.redis.get(
+        `${MatchingService.QUEUE_META_PREFIX}:${userId}`
+      );
+      let callerJoinedAt = Date.now();
+      if (callerMetaStr) {
+        try {
+          const parsedCallerMeta = JSON.parse(callerMetaStr) as QueueEntry;
+          if (typeof parsedCallerMeta.timestamp === 'number') {
+            callerJoinedAt = parsedCallerMeta.timestamp;
+          }
+        } catch {
+          // Ignore malformed caller metadata
+        }
+      }
+      const callerWaitMs = Math.max(0, Date.now() - callerJoinedAt);
+
       interface ScoredCandidate {
         partnerId: string;
         rawMember: string;
@@ -303,6 +322,7 @@ export class MatchingService {
 
         // Load candidate metadata if present
         let candidatePrefs: MatchPreferences = parsedEntry?.preferences ?? {};
+        let candidateJoinedAt = parsedEntry?.timestamp ?? Date.now();
         if (!parsedEntry) {
           const metaStr = await this.redis.get(`${MatchingService.QUEUE_META_PREFIX}:${candidateId}`);
           if (metaStr) {
@@ -310,6 +330,9 @@ export class MatchingService {
               const meta = JSON.parse(metaStr) as QueueEntry;
               if (meta.isVideo !== isVideo) continue;
               candidatePrefs = meta.preferences ?? {};
+              if (typeof meta.timestamp === 'number') {
+                candidateJoinedAt = meta.timestamp;
+              }
             } catch {
               // Ignore malformed meta
             }
@@ -317,6 +340,7 @@ export class MatchingService {
         } else if (parsedEntry.isVideo !== isVideo) {
           continue;
         }
+        const candidateWaitMs = Math.max(0, Date.now() - candidateJoinedAt);
 
         const partnerRow = (await this.prisma.user.findUnique({
           where: { id: candidateId },
@@ -348,20 +372,56 @@ export class MatchingService {
           continue;
         }
 
-        // Score global compatibility cleanly while prioritizing shared interests, language & country affinity
-        let score = 0;
+        // Progressive queue relaxation:
+        // 1) Language: require exact match initially; after 10s allow English / Any fallback
+        const callerLang = preferences.language?.trim().toLowerCase() || '';
+        const partnerEffectiveLang = (candidatePrefs.language || partnerRow.language || '')
+          .trim()
+          .toLowerCase();
+        const exactLangMatch = Boolean(callerLang && partnerEffectiveLang && callerLang === partnerEffectiveLang);
+
+        if (callerLang && callerLang !== 'any' && partnerEffectiveLang && partnerEffectiveLang !== 'any') {
+          const callerAllowsFallback =
+            callerWaitMs >= MatchingService.LANG_RELAX_MS &&
+            (partnerEffectiveLang === 'en' || !candidatePrefs.language);
+          const mutualFallback =
+            callerWaitMs >= MatchingService.LANG_RELAX_MS &&
+            candidateWaitMs >= MatchingService.LANG_RELAX_MS;
+          if (!exactLangMatch && !callerAllowsFallback && !mutualFallback) {
+            continue;
+          }
+        }
+
+        // 2) Vibes: require >= 1 shared tag during first 8s when both specify tags; relax after 8s
         const callerInterests = new Set(
           (preferences.interests ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean)
         );
-        if (callerInterests.size > 0 && candidatePrefs.interests?.length) {
-          for (const tag of candidatePrefs.interests) {
-            if (callerInterests.has(tag.trim().toLowerCase())) {
-              score += 5;
-            }
+        const partnerInterests = new Set(
+          (candidatePrefs.interests ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean)
+        );
+        let sharedVibes = 0;
+        for (const tag of partnerInterests) {
+          if (callerInterests.has(tag)) {
+            sharedVibes += 1;
           }
         }
-        if (preferences.language && partnerRow.language === preferences.language) {
-          score += 2;
+
+        if (
+          callerInterests.size > 0 &&
+          partnerInterests.size > 0 &&
+          sharedVibes === 0 &&
+          callerWaitMs < MatchingService.VIBE_RELAX_MS &&
+          candidateWaitMs < MatchingService.VIBE_RELAX_MS
+        ) {
+          continue;
+        }
+
+        // Score compatibility prioritizing shared vibes first, then exact language & country affinity
+        let score = sharedVibes * 15;
+        if (exactLangMatch) {
+          score += 6;
+        } else if (partnerEffectiveLang === 'en') {
+          score += 1;
         }
         if (preferences.country && partnerRow.country === preferences.country) {
           score += 1;

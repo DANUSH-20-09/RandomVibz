@@ -350,6 +350,16 @@ export const RequestOnlineCountMessage = z.object({
   type: z.literal('REQUEST_ONLINE_COUNT'),
 });
 
+export const TypingStartMessage = z.object({
+  type: z.literal('TYPING_START'),
+  sessionId: z.string().min(1),
+});
+
+export const TypingStopMessage = z.object({
+  type: z.literal('TYPING_STOP'),
+  sessionId: z.string().min(1),
+});
+
 export const ClientMessage = z.discriminatedUnion('type', [
   JoinTextQueueMessage,
   JoinVideoQueueMessage,
@@ -362,6 +372,8 @@ export const ClientMessage = z.discriminatedUnion('type', [
   BlockUserMessage,
   HeartbeatMessage,
   RequestOnlineCountMessage,
+  TypingStartMessage,
+  TypingStopMessage,
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessage>;
@@ -444,6 +456,12 @@ export const OnlineCountMessage = z.object({
   count: z.number().int().nonnegative(),
 });
 
+export const PartnerTypingMessage = z.object({
+  type: z.literal('PARTNER_TYPING'),
+  sessionId: z.string(),
+  isTyping: z.boolean(),
+});
+
 export const ServerMessage = z.discriminatedUnion('type', [
   QueueJoinedMessage,
   MatchFoundMessage,
@@ -456,6 +474,7 @@ export const ServerMessage = z.discriminatedUnion('type', [
   UserReportedMessage,
   HeartbeatAckMessage,
   OnlineCountMessage,
+  PartnerTypingMessage,
 ]);
 
 export type ServerMessage = z.infer<typeof ServerMessage>;

@@ -3,6 +3,7 @@ import { useSearchParams, Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, AlertCircle, CreditCard, Loader2 } from 'lucide-react';
 import { GlassCard, GlassBadge, PageTransition } from '../components/ui';
+import { apiUrl } from '../utils/api';
 
 interface PaymentTx {
   id: string;
@@ -32,7 +33,7 @@ export function PaymentPage() {
     const sessionId = searchParams.get('session_id');
     if (provider !== 'STRIPE' || !sessionId) return;
 
-    fetch('/api/payments/verify', {
+    fetch(apiUrl('/api/payments/verify'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
@@ -59,7 +60,7 @@ export function PaymentPage() {
   const { data: historyData, isLoading } = useQuery<PaymentTx[]>({
     queryKey: ['payments', 'history'],
     queryFn: async () => {
-      const res = await fetch('/api/payments/history', { credentials: 'include' });
+      const res = await fetch(apiUrl('/api/payments/history'), { credentials: 'include' });
       const json = await res.json();
       return json?.data?.transactions ?? [];
     },

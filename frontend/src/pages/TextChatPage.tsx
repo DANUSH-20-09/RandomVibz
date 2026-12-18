@@ -18,8 +18,10 @@ import {
   MessageSquare,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
+import { useTypingIndicator } from '../hooks/useTypingIndicator';
 import { createAuthenticatedWebSocket } from '../utils/wsClient';
 import { SafetyActionModal } from '../components/SafetyActionModal';
+import { TypingIndicator } from '../components/TypingIndicator';
 import { PageTransition, cn } from '../components/ui';
 import type { ServerMessage } from '@randomvibz/shared';
 
@@ -93,6 +95,13 @@ export function TextChatPage() {
   const [reportModalOpen, setReportModalOpen] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const {
+    partnerTyping,
+    setPartnerTyping,
+    sendTyping,
+    notifyInputChange,
+    resetTyping,
+  } = useTypingIndicator(wsRef, sessionIdRef);
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
   const autoStartTriggeredRef = useRef(false);
 
@@ -123,10 +132,10 @@ export function TextChatPage() {
   }, []);
 
   useEffect(() => {
-    if (feedContainerRef.current && messages.length > 0) {
+    if (feedContainerRef.current && (messages.length > 0 || partnerTyping)) {
       feedContainerRef.current.scrollTop = feedContainerRef.current.scrollHeight;
     }
-  }, [messages]);
+  }, [messages, partnerTyping]);
 
   const sendJoinTextQueue = useCallback((socket: WebSocket) => {
     if (socket.readyState !== WebSocket.OPEN) return;
@@ -199,6 +208,7 @@ export function TextChatPage() {
               setSessionId(msg.sessionId);
               setPartner(msg.partner);
               setMessages([]);
+              resetTyping();
               updateChatState('connected');
               appendSystemMessage(
                 `You're now chatting with ${msg.partner.displayName || msg.partner.username}. Say hello!`
@@ -208,6 +218,9 @@ export function TextChatPage() {
 
             case 'TEXT_MESSAGE': {
               if (msg.sessionId !== sessionIdRef.current) return;
+              if (msg.message.senderId !== user?.id) {
+                setPartnerTyping(false);
+              }
               setMessages((prev) => {
                 if (prev.some((m) => m.id === msg.message.id)) return prev;
                 return [...prev, msg.message];
@@ -215,7 +228,14 @@ export function TextChatPage() {
               break;
             }
 
+            case 'PARTNER_TYPING': {
+              if (msg.sessionId !== sessionIdRef.current) return;
+              setPartnerTyping(Boolean(msg.isTyping));
+              break;
+            }
+
             case 'PARTNER_DISCONNECTED': {
+              resetTyping();
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
@@ -225,6 +245,7 @@ export function TextChatPage() {
             }
 
             case 'SESSION_ENDED': {
+              resetTyping();
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
@@ -235,6 +256,7 @@ export function TextChatPage() {
             }
 
             case 'USER_BLOCKED': {
+              resetTyping();
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
@@ -278,14 +300,17 @@ export function TextChatPage() {
     appendSystemMessage,
     guestAdultChecked,
     isAuthenticated,
+    resetTyping,
     sendJoinTextQueue,
+    setPartnerTyping,
     startGuestSession,
     updateChatState,
-    user?.isAdult,
+    user,
     wantsAutoStart,
   ]);
 
   const handleNext = useCallback(() => {
+    resetTyping();
     const curSession = sessionIdRef.current;
     sessionIdRef.current = null;
     setSessionId(null);
@@ -307,9 +332,10 @@ export function TextChatPage() {
     } else {
       void connectAndQueue();
     }
-  }, [connectAndQueue, sendJoinTextQueue, updateChatState]);
+  }, [connectAndQueue, resetTyping, sendJoinTextQueue, updateChatState]);
 
   const handleEndChat = useCallback(() => {
+    resetTyping();
     const curSession = sessionIdRef.current;
     sessionIdRef.current = null;
     setSessionId(null);
@@ -324,7 +350,7 @@ export function TextChatPage() {
     }
     updateChatState('idle');
     appendSystemMessage('Chat ended. Press Start (Esc) whenever you are ready to match again.');
-  }, [appendSystemMessage, updateChatState]);
+  }, [appendSystemMessage, resetTyping, updateChatState]);
 
   const handlePrimaryEscAction = useCallback(() => {
     const cur = chatStateRef.current;
@@ -389,6 +415,7 @@ export function TextChatPage() {
     const trimmed = messageInput.trim();
     if (!trimmed || !sessionId || wsRef.current?.readyState !== WebSocket.OPEN) return;
 
+    sendTyping(false);
     wsRef.current.send(
       JSON.stringify({
         type: 'TEXT_MESSAGE',
@@ -579,6 +606,7 @@ export function TextChatPage() {
               );
             })
           )}
+          {partnerTyping && chatState === 'connected' && <TypingIndicator />}
         </div>
 
         {/* Expandable Language & Interests Popover */}
@@ -748,7 +776,11 @@ export function TextChatPage() {
               <input
                 type="text"
                 value={messageInput}
-                onChange={(e) => setMessageInput(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setMessageInput(next);
+                  notifyInputChange(next);
+                }}
                 disabled={chatState !== 'connected'}
                 placeholder={
                   chatState === 'connected'

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { apiUrl } from '../utils/api';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Crown,
@@ -84,7 +85,7 @@ export function MembershipPage() {
       if (isDevMode && devCountryOverride) {
         params.set('country', devCountryOverride);
       }
-      const res = await fetch(`/api/membership/plans?${params.toString()}`);
+      const res = await fetch(apiUrl(`/api/membership/plans?${params.toString()}`));
       const json = await res.json();
       if (!json.success) throw new Error('Unable to fetch membership plan');
       return json.data;
@@ -94,7 +95,7 @@ export function MembershipPage() {
   const { data: statusData } = useQuery({
     queryKey: ['membership', 'status'],
     queryFn: async () => {
-      const res = await fetch('/api/membership/status', { credentials: 'include' });
+      const res = await fetch(apiUrl('/api/membership/status'), { credentials: 'include' });
       const json = await res.json();
       return json?.data ?? null;
     },
@@ -126,7 +127,7 @@ export function MembershipPage() {
         headers['x-dev-country'] = devCountryOverride;
       }
 
-      const res = await fetch('/api/payments/checkout', {
+      const res = await fetch(apiUrl('/api/payments/checkout'), {
         method: 'POST',
         headers,
         credentials: 'include',

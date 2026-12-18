@@ -24,11 +24,14 @@ import {
   Radio,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
+import { useWebRTC } from '../hooks/useWebRTC';
+import { useTypingIndicator } from '../hooks/useTypingIndicator';
 import { createAuthenticatedWebSocket } from '../utils/wsClient';
 import { SafetyActionModal } from '../components/SafetyActionModal';
+import { TypingIndicator } from '../components/TypingIndicator';
 import { BrandMark } from '../components/BrandLogo';
 import { PageTransition, cn } from '../components/ui';
-import type { ServerMessage, RtcSessionDescriptionPayload, RtcIceCandidatePayload } from '@randomvibz/shared';
+import type { ServerMessage } from '@randomvibz/shared';
 
 type CallState =
   | 'idle'
@@ -99,30 +102,63 @@ export function VideoChatPage() {
   const [girlsOnly, setGirlsOnly] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
 
-  const [isMicOn, setIsMicOn] = useState(true);
-  const [isCamOn, setIsCamOn] = useState(true);
-  const [mediaReady, setMediaReady] = useState(false);
-  const [mediaError, setMediaError] = useState<string | null>(null);
+  const handleWebRtcConnected = useCallback(() => {
+    updateCallState('connected');
+  }, [updateCallState]);
+
+  const handleWebRtcReconnecting = useCallback(() => {
+    updateCallState('reconnecting');
+  }, [updateCallState]);
+
+  const shouldAttemptWebRtcReconnect = useCallback(() => {
+    return callStateRef.current === 'connected' || callStateRef.current === 'reconnecting';
+  }, []);
+
+  const {
+    localVideoRef,
+    remoteVideoRef,
+    localStreamRef,
+    isMicOn,
+    isCamOn,
+    mediaReady,
+    mediaError,
+    videoDevices,
+    audioDevices,
+    selectedVideoId,
+    selectedAudioId,
+    refreshDevices,
+    requestMedia,
+    stopMediaTracks,
+    cleanupPeerConnection,
+    setupPeerConnection,
+    handleVideoSignal,
+    toggleMic,
+    toggleCam,
+    flipCamera,
+    selectVideoDevice,
+    selectAudioDevice,
+  } = useWebRTC({
+    onConnectionConnected: handleWebRtcConnected,
+    onConnectionReconnecting: handleWebRtcReconnecting,
+    shouldAttemptReconnect: shouldAttemptWebRtcReconnect,
+  });
+
   const [wsError, setWsError] = useState<string | null>(null);
   const [isStartingGuest, setIsStartingGuest] = useState(false);
-
-  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
-  const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
-  const [selectedVideoId, setSelectedVideoId] = useState<string>('');
-  const [selectedAudioId, setSelectedAudioId] = useState<string>('');
 
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [messageInput, setMessageInput] = useState('');
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [guestAdultChecked, setGuestAdultChecked] = useState(Boolean(user?.isAdult));
 
-  const localVideoRef = useRef<HTMLVideoElement | null>(null);
-  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
-  const localStreamRef = useRef<MediaStream | null>(null);
-  const pcRef = useRef<RTCPeerConnection | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const {
+    partnerTyping,
+    setPartnerTyping,
+    sendTyping: sendTypingSignal,
+    notifyInputChange,
+    resetTyping,
+  } = useTypingIndicator(wsRef, sessionIdRef);
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
   const autoStartTriggeredRef = useRef(false);
 
@@ -153,240 +189,10 @@ export function VideoChatPage() {
   }, []);
 
   useEffect(() => {
-    if (feedContainerRef.current && messages.length > 0) {
+    if (feedContainerRef.current && (messages.length > 0 || partnerTyping)) {
       feedContainerRef.current.scrollTop = feedContainerRef.current.scrollHeight;
     }
-  }, [messages]);
-
-  const refreshDevices = useCallback(async () => {
-    if (!navigator.mediaDevices?.enumerateDevices) return;
-    try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const vids = devices.filter((d) => d.kind === 'videoinput');
-      const auds = devices.filter((d) => d.kind === 'audioinput');
-      setVideoDevices(vids);
-      setAudioDevices(auds);
-      if (vids.length > 0 && !selectedVideoId) {
-        setSelectedVideoId(vids[0].deviceId);
-      }
-      if (auds.length > 0 && !selectedAudioId) {
-        setSelectedAudioId(auds[0].deviceId);
-      }
-    } catch {
-      // Ignore enumerate failure on restricted environments
-    }
-  }, [selectedAudioId, selectedVideoId]);
-
-  const stopMediaTracks = useCallback(() => {
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((t) => t.stop());
-      localStreamRef.current = null;
-    }
-    if (localVideoRef.current) {
-      localVideoRef.current.srcObject = null;
-    }
-    setMediaReady(false);
-  }, []);
-
-  const requestMedia = useCallback(
-    async (videoId?: string, audioId?: string): Promise<MediaStream | null> => {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setMediaError('Camera and microphone access requires HTTPS or a modern browser.');
-        return null;
-      }
-
-      setMediaError(null);
-      try {
-        // Clean previous stream cleanly before re-acquiring selected hardware
-        if (localStreamRef.current) {
-          localStreamRef.current.getTracks().forEach((t) => t.stop());
-        }
-
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: videoId
-            ? { deviceId: { exact: videoId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-            : { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
-          audio: {
-            ...(audioId ? { deviceId: { exact: audioId } } : {}),
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
-
-        localStreamRef.current = stream;
-        if (localVideoRef.current) {
-          localVideoRef.current.srcObject = stream;
-        }
-
-        // Preserve mute/cam toggles across device swaps
-        stream.getAudioTracks().forEach((t) => {
-          t.enabled = isMicOn;
-        });
-        stream.getVideoTracks().forEach((t) => {
-          t.enabled = isCamOn;
-        });
-
-        // Swap live tracks if a peer connection is active
-        if (pcRef.current) {
-          const senders = pcRef.current.getSenders();
-          const newV = stream.getVideoTracks()[0];
-          const newA = stream.getAudioTracks()[0];
-          if (newV) {
-            const vSender = senders.find((s) => s.track?.kind === 'video');
-            if (vSender) await vSender.replaceTrack(newV);
-          }
-          if (newA) {
-            const aSender = senders.find((s) => s.track?.kind === 'audio');
-            if (aSender) await aSender.replaceTrack(newA);
-          }
-        }
-
-        setMediaReady(true);
-        void refreshDevices();
-        return stream;
-      } catch (err) {
-        const msg =
-          err instanceof DOMException && err.name === 'NotAllowedError'
-            ? 'Camera or microphone permission was denied. Enable permissions in your browser address bar and tap Retry.'
-            : 'Unable to access your camera or microphone. Check that another app is not using them.';
-        setMediaError(msg);
-        setMediaReady(false);
-        return null;
-      }
-    },
-    [isCamOn, isMicOn, refreshDevices]
-  );
-
-  const cleanupPeerConnection = useCallback(() => {
-    if (reconnectTimerRef.current) {
-      clearTimeout(reconnectTimerRef.current);
-      reconnectTimerRef.current = null;
-    }
-    if (pcRef.current) {
-      pcRef.current.onicecandidate = null;
-      pcRef.current.ontrack = null;
-      pcRef.current.onconnectionstatechange = null;
-      pcRef.current.oniceconnectionstatechange = null;
-      pcRef.current.close();
-      pcRef.current = null;
-    }
-    pendingIceRef.current = [];
-    if (remoteVideoRef.current) {
-      remoteVideoRef.current.srcObject = null;
-    }
-  }, []);
-
-  const fetchIceServers = useCallback(async (): Promise<RTCIceServer[]> => {
-    try {
-      const res = await fetch('/api/webrtc/turn', { credentials: 'include' });
-      const data = await res.json();
-      if (data?.success && data?.data?.urls) {
-        return [
-          {
-            urls: data.data.urls,
-            username: data.data.username,
-            credential: data.data.credential,
-          },
-        ];
-      }
-    } catch {
-      // Fallback to public STUN if TURN endpoint temporarily unreachable
-    }
-    return [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
-  }, []);
-
-  const setupPeerConnection = useCallback(
-    async (activeSessionId: string, isInitiator: boolean) => {
-      cleanupPeerConnection();
-      const iceServers = await fetchIceServers();
-      const pc = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 6 });
-      pcRef.current = pc;
-
-      let stream = localStreamRef.current;
-      if (!stream) {
-        stream = await requestMedia(selectedVideoId || undefined, selectedAudioId || undefined);
-      }
-      if (stream) {
-        stream.getTracks().forEach((track) => {
-          pc.addTrack(track, stream!);
-        });
-      }
-
-      pc.ontrack = (event) => {
-        const remoteStream = event.streams[0];
-        if (remoteStream && remoteVideoRef.current) {
-          remoteVideoRef.current.srcObject = remoteStream;
-        }
-      };
-
-      pc.onicecandidate = (event) => {
-        if (event.candidate && wsRef.current?.readyState === WebSocket.OPEN) {
-          wsRef.current.send(
-            JSON.stringify({
-              type: 'VIDEO_SIGNAL',
-              sessionId: activeSessionId,
-              signal: {
-                type: 'ice-candidate',
-                payload: event.candidate.toJSON(),
-              },
-            })
-          );
-        }
-      };
-
-      pc.onconnectionstatechange = () => {
-        const state = pc.connectionState;
-        if (state === 'connected') {
-          updateCallState('connected');
-          if (reconnectTimerRef.current) {
-            clearTimeout(reconnectTimerRef.current);
-            reconnectTimerRef.current = null;
-          }
-        } else if (state === 'disconnected') {
-          if (callStateRef.current === 'connected') {
-            updateCallState('reconnecting');
-            reconnectTimerRef.current = setTimeout(() => {
-              if (pcRef.current && pcRef.current.connectionState === 'disconnected') {
-                try {
-                  pcRef.current.restartIce();
-                } catch {
-                  // Ignore if peer closed during restart
-                }
-              }
-            }, 3000);
-          }
-        } else if (state === 'failed') {
-          if (callStateRef.current === 'connected' || callStateRef.current === 'reconnecting') {
-            updateCallState('reconnecting');
-            try {
-              pcRef.current?.restartIce();
-            } catch {
-              // Ignore
-            }
-          }
-        }
-      };
-
-      if (isInitiator) {
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        if (wsRef.current?.readyState === WebSocket.OPEN) {
-          wsRef.current.send(
-            JSON.stringify({
-              type: 'VIDEO_SIGNAL',
-              sessionId: activeSessionId,
-              signal: {
-                type: 'offer',
-                payload: offer,
-              },
-            })
-          );
-        }
-      }
-    },
-    [cleanupPeerConnection, fetchIceServers, requestMedia, selectedAudioId, selectedVideoId, updateCallState]
-  );
+  }, [messages, partnerTyping]);
 
   const sendJoinVideoQueue = useCallback((socket: WebSocket) => {
     if (socket.readyState !== WebSocket.OPEN) return;
@@ -466,57 +272,26 @@ export function VideoChatPage() {
               setSessionId(msg.sessionId);
               setPartner(msg.partner);
               setMessages([]);
+              resetTyping();
               updateCallState('connecting_peer');
               appendSystemMessage(
                 `Matched with ${msg.partner.displayName || msg.partner.username}. Say hi!`
               );
-              await setupPeerConnection(msg.sessionId, Boolean(msg.isInitiator));
+              await setupPeerConnection(msg.sessionId, Boolean(msg.isInitiator), ws);
               break;
             }
 
             case 'VIDEO_SIGNAL': {
-              const pc = pcRef.current;
-              if (!pc || msg.sessionId !== sessionIdRef.current) return;
-
-              if (msg.signal.type === 'offer') {
-                await pc.setRemoteDescription(
-                  new RTCSessionDescription(msg.signal.payload as RtcSessionDescriptionPayload)
-                );
-                for (const ice of pendingIceRef.current) {
-                  await pc.addIceCandidate(new RTCIceCandidate(ice));
-                }
-                pendingIceRef.current = [];
-
-                const answer = await pc.createAnswer();
-                await pc.setLocalDescription(answer);
-                ws.send(
-                  JSON.stringify({
-                    type: 'VIDEO_SIGNAL',
-                    sessionId: msg.sessionId,
-                    signal: { type: 'answer', payload: answer },
-                  })
-                );
-              } else if (msg.signal.type === 'answer') {
-                await pc.setRemoteDescription(
-                  new RTCSessionDescription(msg.signal.payload as RtcSessionDescriptionPayload)
-                );
-                for (const ice of pendingIceRef.current) {
-                  await pc.addIceCandidate(new RTCIceCandidate(ice));
-                }
-                pendingIceRef.current = [];
-              } else if (msg.signal.type === 'ice-candidate' && msg.signal.payload) {
-                const candidate = msg.signal.payload as RtcIceCandidatePayload;
-                if (pc.remoteDescription) {
-                  await pc.addIceCandidate(new RTCIceCandidate(candidate));
-                } else {
-                  pendingIceRef.current.push(candidate as RTCIceCandidateInit);
-                }
-              }
+              if (msg.sessionId !== sessionIdRef.current) return;
+              await handleVideoSignal(msg.sessionId, msg.signal, ws);
               break;
             }
 
             case 'TEXT_MESSAGE': {
               if (msg.sessionId !== sessionIdRef.current) return;
+              if (msg.message.senderId !== user?.id) {
+                setPartnerTyping(false);
+              }
               setMessages((prev) => {
                 if (prev.some((m) => m.id === msg.message.id)) return prev;
                 return [...prev, msg.message];
@@ -524,8 +299,16 @@ export function VideoChatPage() {
               break;
             }
 
+            case 'PARTNER_TYPING': {
+              if (msg.sessionId !== sessionIdRef.current) return;
+              setPartnerTyping(Boolean(msg.isTyping));
+              break;
+            }
+
             case 'PARTNER_DISCONNECTED': {
               cleanupPeerConnection();
+              sendTypingSignal(false);
+              setPartnerTyping(false);
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
@@ -536,6 +319,8 @@ export function VideoChatPage() {
 
             case 'SESSION_ENDED': {
               cleanupPeerConnection();
+              sendTypingSignal(false);
+              setPartnerTyping(false);
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
@@ -547,6 +332,8 @@ export function VideoChatPage() {
 
             case 'USER_BLOCKED': {
               cleanupPeerConnection();
+              sendTypingSignal(false);
+              setPartnerTyping(false);
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
@@ -592,20 +379,26 @@ export function VideoChatPage() {
     appendSystemMessage,
     cleanupPeerConnection,
     guestAdultChecked,
+    handleVideoSignal,
     isAuthenticated,
+    localStreamRef,
     requestMedia,
+    resetTyping,
     selectedAudioId,
     selectedVideoId,
     sendJoinVideoQueue,
+    sendTypingSignal,
+    setPartnerTyping,
     setupPeerConnection,
     startGuestSession,
     updateCallState,
-    user?.isAdult,
+    user,
     wantsAutoStart,
   ]);
 
   const handleNext = useCallback(() => {
     cleanupPeerConnection();
+    resetTyping();
     const curSession = sessionIdRef.current;
     sessionIdRef.current = null;
     setSessionId(null);
@@ -627,10 +420,11 @@ export function VideoChatPage() {
     } else {
       void connectAndQueue();
     }
-  }, [cleanupPeerConnection, connectAndQueue, sendJoinVideoQueue, updateCallState]);
+  }, [cleanupPeerConnection, connectAndQueue, resetTyping, sendJoinVideoQueue, updateCallState]);
 
   const handleEndCall = useCallback(() => {
     cleanupPeerConnection();
+    resetTyping();
     const curSession = sessionIdRef.current;
     sessionIdRef.current = null;
     setSessionId(null);
@@ -645,7 +439,7 @@ export function VideoChatPage() {
     }
     updateCallState('idle');
     appendSystemMessage('Chat ended. Press Start (Esc) whenever you are ready to match again.');
-  }, [appendSystemMessage, cleanupPeerConnection, updateCallState]);
+  }, [appendSystemMessage, cleanupPeerConnection, resetTyping, updateCallState]);
 
   const handlePrimaryEscAction = useCallback(() => {
     const cur = callStateRef.current;
@@ -715,33 +509,9 @@ export function VideoChatPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [filterOpen, handlePrimaryEscAction, reportModalOpen]);
 
-  const toggleMic = () => {
-    const next = !isMicOn;
-    setIsMicOn(next);
-    localStreamRef.current?.getAudioTracks().forEach((t) => {
-      t.enabled = next;
-    });
-  };
-
-  const toggleCam = () => {
-    const next = !isCamOn;
-    setIsCamOn(next);
-    localStreamRef.current?.getVideoTracks().forEach((t) => {
-      t.enabled = next;
-    });
-  };
-
-  const flipCamera = () => {
-    if (videoDevices.length < 2) {
-      void requestMedia(selectedVideoId || undefined, selectedAudioId || undefined);
-      return;
-    }
-    const idx = videoDevices.findIndex((d) => d.deviceId === selectedVideoId);
-    const nextDev = videoDevices[(idx + 1) % videoDevices.length];
-    if (nextDev) {
-      setSelectedVideoId(nextDev.deviceId);
-      void requestMedia(nextDev.deviceId, selectedAudioId || undefined);
-    }
+  const handleMessageInputChange = (nextValue: string) => {
+    setMessageInput(nextValue);
+    notifyInputChange(nextValue);
   };
 
   const handleSendText = (e: FormEvent) => {
@@ -749,6 +519,7 @@ export function VideoChatPage() {
     const trimmed = messageInput.trim();
     if (!trimmed || !sessionId || wsRef.current?.readyState !== WebSocket.OPEN) return;
 
+    sendTypingSignal(false);
     wsRef.current.send(
       JSON.stringify({
         type: 'TEXT_MESSAGE',
@@ -1017,10 +788,7 @@ export function VideoChatPage() {
                 <select
                   aria-label="Camera device"
                   value={selectedVideoId}
-                  onChange={(e) => {
-                    setSelectedVideoId(e.target.value);
-                    void requestMedia(e.target.value, selectedAudioId || undefined);
-                  }}
+                  onChange={(e) => selectVideoDevice(e.target.value)}
                   className="w-full max-w-[240px] px-2.5 py-1 rounded-lg bg-white/90 dark:bg-slate-900/85 backdrop-blur-md text-ink text-[11px] font-medium border border-white/90 dark:border-white/15 truncate shadow-glass-sm focus:outline-none"
                 >
                   {videoDevices.map((d, idx) => (
@@ -1035,10 +803,7 @@ export function VideoChatPage() {
                 <select
                   aria-label="Microphone device"
                   value={selectedAudioId}
-                  onChange={(e) => {
-                    setSelectedAudioId(e.target.value);
-                    void requestMedia(selectedVideoId || undefined, e.target.value);
-                  }}
+                  onChange={(e) => selectAudioDevice(e.target.value)}
                   className="w-full max-w-[272px] px-2.5 py-1 rounded-lg bg-white/90 dark:bg-slate-900/85 backdrop-blur-md text-ink text-[11px] font-medium border border-white/90 dark:border-white/15 truncate shadow-glass-sm focus:outline-none"
                 >
                   {audioDevices.map((d, idx) => (
@@ -1167,6 +932,7 @@ export function VideoChatPage() {
                 );
               })
             )}
+            {partnerTyping && (callState === 'connected' || callState === 'reconnecting') && <TypingIndicator />}
           </div>
 
           {/* Expandable Smart Match (Language + Interest Tags) Popover */}
@@ -1350,7 +1116,7 @@ export function VideoChatPage() {
                 <input
                   type="text"
                   value={messageInput}
-                  onChange={(e) => setMessageInput(e.target.value)}
+                  onChange={(e) => handleMessageInputChange(e.target.value)}
                   disabled={callState !== 'connected'}
                   placeholder={
                     callState === 'connected'

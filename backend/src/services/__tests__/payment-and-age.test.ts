@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { isAtLeast18 } from '../../utils/age.js';
 import { verifyRazorpaySignature } from '../payment.service.js';
 import {
@@ -8,8 +8,9 @@ import {
   resolveGeoFromRequest,
 } from '../geo.service.js';
 import { hashPassword, verifyPassword } from '../password.js';
+import { sanitizeChatText, evaluateReportThreshold } from '../moderation.js';
 
-describe('Age Verification, Auth Hashing & IP Pricing Verification', () => {
+describe('Age Verification, Auth Hashing, Moderation & IP Pricing Verification', () => {
   it('enforces exact 18+ birthday boundary in UTC', () => {
     const ref = new Date('2026-12-17T00:00:00.000Z');
     expect(isAtLeast18(new Date('2008-12-17T00:00:00.000Z'), ref)).toBe(true);
@@ -85,5 +86,54 @@ describe('Age Verification, Auth Hashing & IP Pricing Verification', () => {
     expect(gbGeo.isIndia).toBe(false);
     expect(gbGeo.currency).toBe('GBP');
     expect(gbGeo.pricing.amountSmallestUnit).toBe(999);
+  });
+
+  it('sanitizes control characters while keeping Telugu text, emojis, and line breaks', () => {
+    const raw = '  నమస్తే\u0000\u0007 world 👋\nline2\u001F  ';
+    expect(sanitizeChatText(raw)).toBe('నమస్తే world 👋\nline2');
+  });
+
+  it('auto-suspends a user once 3 distinct reporters file reports in 24h', async () => {
+    const updateMock = vi.fn().mockResolvedValue({ id: 'bad-user', isSuspended: true });
+    const logMock = vi.fn().mockResolvedValue({});
+    const fakePrismaBelow = {
+      report: {
+        findMany: vi.fn().mockResolvedValue([
+          { reporterId: 'r1' },
+          { reporterId: 'r1' },
+          { reporterId: 'r2' },
+        ]),
+      },
+      user: { update: updateMock },
+      systemLog: { create: logMock },
+    } as never;
+
+    const belowRes = await evaluateReportThreshold(fakePrismaBelow, 'bad-user');
+    expect(belowRes.autoSuspended).toBe(false);
+    expect(belowRes.uniqueReporters).toBe(2);
+    expect(updateMock).not.toHaveBeenCalled();
+
+    const fakePrismaAbove = {
+      report: {
+        findMany: vi.fn().mockResolvedValue([
+          { reporterId: 'r1' },
+          { reporterId: 'r2' },
+          { reporterId: 'r3' },
+        ]),
+      },
+      user: { update: updateMock },
+      systemLog: { create: logMock },
+    } as never;
+
+    const aboveRes = await evaluateReportThreshold(fakePrismaAbove, 'bad-user');
+    expect(aboveRes.autoSuspended).toBe(true);
+    expect(aboveRes.uniqueReporters).toBe(3);
+    expect(updateMock).toHaveBeenCalledWith({
+      where: { id: 'bad-user' },
+      data: expect.objectContaining({
+        isSuspended: true,
+        suspendedReason: 'AUTO_MODERATION_COOLDOWN',
+      }),
+    });
   });
 });

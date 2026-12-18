@@ -23,7 +23,11 @@ async function start() {
     setupWebSocket(app);
 
     // Health check endpoint
-    app.get('/health', async () => ({ status: 'ok', timestamp: new Date().toISOString() }));
+    app.get('/health', async () => ({
+      status: 'ok',
+      onlineCount: app.getOnlineCount ? app.getOnlineCount() : 0,
+      timestamp: new Date().toISOString(),
+    }));
 
     // Start server
     const port = config.PORT;

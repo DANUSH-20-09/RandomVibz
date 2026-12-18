@@ -12,6 +12,7 @@ import {
   Check,
 } from 'lucide-react';
 import { GlassCard, GlassBadge, GlassButton, LoadingView, PageTransition } from '../components/ui';
+import { apiUrl } from '../utils/api';
 
 interface AdminStats {
   totalUsers: number;
@@ -84,27 +85,27 @@ export function AdminPage() {
   const [feedback, setFeedback] = useState('');
 
   const loadStats = useCallback(async () => {
-    const res = await fetch('/api/admin/stats', { credentials: 'include' });
+    const res = await fetch(apiUrl('/api/admin/stats'), { credentials: 'include' });
     const json = await res.json();
     if (json.success) setStats(json.data);
     setLoading(false);
   }, []);
 
   const loadReports = useCallback(async () => {
-    const res = await fetch('/api/admin/reports', { credentials: 'include' });
+    const res = await fetch(apiUrl('/api/admin/reports'), { credentials: 'include' });
     const json = await res.json();
     if (json.success) setReports(json.data.reports);
   }, []);
 
   const loadUsers = useCallback(async (q = '') => {
-    const res = await fetch(`/api/admin/users?search=${encodeURIComponent(q)}`, { credentials: 'include' });
+    const res = await fetch(apiUrl(`/api/admin/users?search=${encodeURIComponent(q)}`), { credentials: 'include' });
     const json = await res.json();
     if (json.success) setUsers(json.data.users);
   }, []);
 
   useEffect(() => {
     let active = true;
-    fetch('/api/admin/stats', { credentials: 'include' })
+    fetch(apiUrl('/api/admin/stats'), { credentials: 'include' })
       .then((res) => res.json())
       .then((json) => {
         if (!active) return;
@@ -122,21 +123,21 @@ export function AdminPage() {
   useEffect(() => {
     let active = true;
     if (tab === 'reports') {
-      fetch('/api/admin/reports', { credentials: 'include' })
+      fetch(apiUrl('/api/admin/reports'), { credentials: 'include' })
         .then((res) => res.json())
         .then((json) => {
           if (active && json.success) setReports(json.data.reports);
         });
     } else if (tab === 'users') {
-      fetch(`/api/admin/users?search=${encodeURIComponent(userSearch)}`, { credentials: 'include' })
+      fetch(apiUrl(`/api/admin/users?search=${encodeURIComponent(userSearch)}`), { credentials: 'include' })
         .then((res) => res.json())
         .then((json) => {
           if (active && json.success) setUsers(json.data.users);
         });
     } else if (tab === 'billing') {
       Promise.all([
-        fetch('/api/admin/membership-config', { credentials: 'include' }).then((r) => r.json()),
-        fetch('/api/admin/memberships', { credentials: 'include' }).then((r) => r.json()),
+        fetch(apiUrl('/api/admin/membership-config'), { credentials: 'include' }).then((r) => r.json()),
+        fetch(apiUrl('/api/admin/memberships'), { credentials: 'include' }).then((r) => r.json()),
       ]).then(([cfgJson, memJson]) => {
         if (!active) return;
         if (cfgJson.success && cfgJson.data?.config) setPlanForm(cfgJson.data.config);
@@ -144,8 +145,8 @@ export function AdminPage() {
       });
     } else if (tab === 'logs') {
       Promise.all([
-        fetch('/api/admin/logs', { credentials: 'include' }).then((r) => r.json()),
-        fetch('/api/admin/blocks', { credentials: 'include' }).then((r) => r.json()),
+        fetch(apiUrl('/api/admin/logs'), { credentials: 'include' }).then((r) => r.json()),
+        fetch(apiUrl('/api/admin/blocks'), { credentials: 'include' }).then((r) => r.json()),
       ]).then(([logJson, blkJson]) => {
         if (!active) return;
         if (logJson.success) setLogsData(logJson.data);
@@ -158,7 +159,7 @@ export function AdminPage() {
   }, [tab, userSearch]);
 
   const handleResolveReport = async (id: string, status: 'RESOLVED' | 'DISMISSED', action?: 'suspend' | 'warn') => {
-    await fetch(`/api/admin/reports/${id}`, {
+    await fetch(apiUrl(`/api/admin/reports/${id}`), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
@@ -169,7 +170,7 @@ export function AdminPage() {
   };
 
   const handleSuspendUser = async (id: string, suspended: boolean) => {
-    await fetch(`/api/admin/users/${id}/suspend`, {
+    await fetch(apiUrl(`/api/admin/users/${id}/suspend`), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
@@ -182,7 +183,7 @@ export function AdminPage() {
   const handleSavePricing = async (e: FormEvent) => {
     e.preventDefault();
     setFeedback('');
-    const res = await fetch('/api/admin/membership-config', {
+    const res = await fetch(apiUrl('/api/admin/membership-config'), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',

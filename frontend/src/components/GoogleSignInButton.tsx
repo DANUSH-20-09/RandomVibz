@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ShieldAlert, Loader2 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
+import { apiUrl } from '../utils/api';
 
 interface GoogleAccountsId {
   initialize: (options: {
@@ -53,7 +54,7 @@ export function GoogleSignInButton({
 
   useEffect(() => {
     let active = true;
-    fetch('/api/auth/config', { credentials: 'include' })
+    fetch(apiUrl('/api/auth/config'), { credentials: 'include' })
       .then((res) => res.json())
       .then((data) => {
         if (!active) return;

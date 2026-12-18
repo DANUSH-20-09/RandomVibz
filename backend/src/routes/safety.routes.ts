@@ -9,6 +9,7 @@ import {
   type ContactSubmissionInput,
 } from '@randomvibz/shared';
 import { authenticate, optionalAuth } from '../middleware/auth.js';
+import { evaluateReportThreshold } from '../services/moderation.js';
 
 export async function registerSafetyRoutes(app: FastifyInstance) {
   // Report user
@@ -33,16 +34,23 @@ export async function registerSafetyRoutes(app: FastifyInstance) {
         data: { reporterId, reportedId: targetId, reason, description },
       });
 
+      const modResult = await evaluateReportThreshold(app.prisma, targetId);
+
       await app.prisma.systemLog.create({
         data: {
           level: 'WARN',
           source: 'safety',
           message: `User report filed (${reason})`,
-          context: { reportId: report.id, reporterId, reportedId: targetId },
+          context: {
+            reportId: report.id,
+            reporterId,
+            reportedId: targetId,
+            autoSuspended: modResult.autoSuspended,
+          },
         },
       });
 
-      return { success: true, data: { reportId: report.id } };
+      return { success: true, data: { reportId: report.id, autoSuspended: modResult.autoSuspended } };
     }
   );
 

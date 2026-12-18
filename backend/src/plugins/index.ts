@@ -24,12 +24,33 @@ export async function registerPlugins(app: FastifyInstance) {
   // Zod validation & error formatting
   registerZodCompiler(app);
 
-  // CORS
+  // CORS (supports comma-separated FRONTEND_URL origins + localhost in non-production)
+  const allowedOrigins = config.FRONTEND_URL.split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
   await app.register(cors, {
-    origin: config.FRONTEND_URL,
+    origin: (origin, cb) => {
+      if (!origin) {
+        cb(null, true);
+        return;
+      }
+      if (allowedOrigins.includes(origin)) {
+        cb(null, true);
+        return;
+      }
+      if (
+        config.NODE_ENV !== 'production' &&
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+      ) {
+        cb(null, true);
+        return;
+      }
+      cb(new Error('Origin not allowed by CORS'), false);
+    },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'x-timezone', 'x-dev-country'],
   });
 
   // Cookies
