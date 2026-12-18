@@ -93,6 +93,8 @@ export function TextChatPage() {
   const [isStartingGuest, setIsStartingGuest] = useState(false);
   const [guestAdultChecked, setGuestAdultChecked] = useState(Boolean(user?.isAdult));
   const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [socketUserId, setSocketUserId] = useState<string | null>(null);
+  const socketUserIdRef = useRef<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const {
@@ -168,10 +170,8 @@ export function TextChatPage() {
           language: languageRef.current || 'en',
         });
         preloadedWsToken = guestSession.wsToken;
-      } catch (err) {
-        setIsStartingGuest(false);
-        setWsError(err instanceof Error ? err.message : 'Unable to start guest session.');
-        return;
+      } catch {
+        // Proceed with zero-auth direct WebSocket below
       }
       setIsStartingGuest(false);
     }
@@ -191,6 +191,7 @@ export function TextChatPage() {
       const ws = await connectChatWebSocketWithGuestFallback({
         preloadedWsToken,
         canUseGuestFallback: !user?.email || user.username.startsWith('guest_'),
+        language: languageRef.current || 'en',
         createGuestSession: () =>
           startGuestSession({
             confirmAdult: true,
@@ -210,6 +211,13 @@ export function TextChatPage() {
         try {
           const msg = JSON.parse(event.data as string) as ServerMessage;
           switch (msg.type) {
+            case 'HEARTBEAT_ACK':
+              if (msg.selfUserId) {
+                socketUserIdRef.current = msg.selfUserId;
+                setSocketUserId(msg.selfUserId);
+              }
+              break;
+
             case 'QUEUE_JOINED':
               updateChatState('queued');
               break;
@@ -229,7 +237,8 @@ export function TextChatPage() {
 
             case 'TEXT_MESSAGE': {
               if (msg.sessionId !== sessionIdRef.current) return;
-              if (msg.message.senderId !== user?.id) {
+              const ownId = user?.id || socketUserIdRef.current;
+              if (!ownId || msg.message.senderId !== ownId) {
                 setPartnerTyping(false);
               }
               setMessages((prev) => {
@@ -590,7 +599,7 @@ export function TextChatPage() {
                   </div>
                 );
               }
-              const isMine = msg.senderId === user?.id;
+              const isMine = msg.senderId === (user?.id || socketUserId);
               return (
                 <div
                   key={msg.id}

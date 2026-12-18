@@ -1,6 +1,6 @@
 // Random Vibz Backend - Route Registration
 import { FastifyInstance } from 'fastify';
-import { requireAdult } from '../middleware/auth.js';
+import { optionalAuth, requireAdult } from '../middleware/auth.js';
 import { TurnCredentialService } from '../services/turn.js';
 import { registerAuthRoutes } from './auth.routes.js';
 import { registerUserRoutes } from './user.routes.js';
@@ -68,9 +68,9 @@ export async function registerRoutes(app: FastifyInstance) {
     return { success: true, data: { textSession, videoSession } };
   });
 
-  // WebRTC TURN / STUN Credentials
-  app.get('/api/webrtc/turn', { preHandler: requireAdult }, async (request) => {
-    const credentials = TurnCredentialService.generateCredentials(request.user!.sub);
+  // WebRTC TURN / STUN Credentials (open for both anonymous talkers and signed-in accounts)
+  app.get('/api/webrtc/turn', { preHandler: optionalAuth }, async (request) => {
+    const credentials = TurnCredentialService.generateCredentials(request.user?.sub || 'anon-caller');
     return { success: true, data: credentials };
   });
 }

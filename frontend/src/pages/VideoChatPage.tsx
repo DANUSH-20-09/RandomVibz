@@ -150,6 +150,8 @@ export function VideoChatPage() {
   const [messageInput, setMessageInput] = useState('');
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [guestAdultChecked, setGuestAdultChecked] = useState(Boolean(user?.isAdult));
+  const [socketUserId, setSocketUserId] = useState<string | null>(null);
+  const socketUserIdRef = useRef<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const {
@@ -211,7 +213,7 @@ export function VideoChatPage() {
   const connectAndQueue = useCallback(async () => {
     setWsError(null);
 
-    // Ensure 18+ session exists without ever forcing a sign-up page redirect
+    // Best-effort 18+ guest session creation; never block anonymous video chat behind auth
     let preloadedWsToken: string | undefined;
     if (!isAuthenticated || !user?.isAdult) {
       if (!guestAdultChecked && !wantsAutoStart) {
@@ -226,10 +228,8 @@ export function VideoChatPage() {
           language: languageRef.current || 'en',
         });
         preloadedWsToken = guestSession.wsToken;
-      } catch (err) {
-        setIsStartingGuest(false);
-        setWsError(err instanceof Error ? err.message : 'Unable to start guest session.');
-        return;
+      } catch {
+        // Proceed with zero-auth direct WebSocket below
       }
       setIsStartingGuest(false);
     }
@@ -255,6 +255,7 @@ export function VideoChatPage() {
       const ws = await connectChatWebSocketWithGuestFallback({
         preloadedWsToken,
         canUseGuestFallback: !user?.email || user.username.startsWith('guest_'),
+        language: languageRef.current || 'en',
         createGuestSession: () =>
           startGuestSession({
             confirmAdult: true,
@@ -274,6 +275,13 @@ export function VideoChatPage() {
         try {
           const msg = JSON.parse(event.data as string) as ServerMessage;
           switch (msg.type) {
+            case 'HEARTBEAT_ACK':
+              if (msg.selfUserId) {
+                socketUserIdRef.current = msg.selfUserId;
+                setSocketUserId(msg.selfUserId);
+              }
+              break;
+
             case 'QUEUE_JOINED':
               updateCallState('queued');
               break;
@@ -300,7 +308,8 @@ export function VideoChatPage() {
 
             case 'TEXT_MESSAGE': {
               if (msg.sessionId !== sessionIdRef.current) return;
-              if (msg.message.senderId !== user?.id) {
+              const ownId = user?.id || socketUserIdRef.current;
+              if (!ownId || msg.message.senderId !== ownId) {
                 setPartnerTyping(false);
               }
               setMessages((prev) => {
@@ -913,7 +922,7 @@ export function VideoChatPage() {
                     </div>
                   );
                 }
-                const isMine = msg.senderId === user?.id;
+                const isMine = msg.senderId === (user?.id || socketUserId);
                 return (
                   <div
                     key={msg.id}

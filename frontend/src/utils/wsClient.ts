@@ -11,6 +11,16 @@ export class WebSocketAuthError extends Error {
 }
 
 /**
+ * Opens `/ws` directly as an anonymous visitor when zero-auth talking is enabled
+ * or when cross-origin mobile cookies/tickets are unavailable.
+ */
+export function connectDirectAnonymousWebSocket(language?: string): WebSocket {
+  const presenceId = encodeURIComponent(getPresenceClientId());
+  const langQuery = language ? `&lang=${encodeURIComponent(language)}` : '';
+  return new WebSocket(wsUrl(`/ws?presenceId=${presenceId}${langQuery}`));
+}
+
+/**
  * Acquires a short-lived signed WebSocket ticket using HttpOnly cookies and/or
  * Bearer auth (for iPhone Safari / cross-site cookie blocking) and opens `/ws`.
  */
@@ -39,22 +49,29 @@ export async function createAuthenticatedWebSocket(preloadedWsToken?: string): P
 }
 
 /**
- * Opens `/ws` using an already-minted guest ticket when present, and automatically
- * refreshes an anonymous guest session once if Safari/mobile dropped cross-site cookies
- * or a stored guest token expired.
+ * Opens `/ws` using an already-minted ticket when present, otherwise attempts
+ * guest session renewal, and falls back directly to zero-auth anonymous `/ws`
+ * so talking/chatting never blocks behind "Authentication required".
  */
 export async function connectChatWebSocketWithGuestFallback(options: {
   preloadedWsToken?: string;
   canUseGuestFallback: boolean;
+  language?: string;
   createGuestSession: () => Promise<{ wsToken?: string }>;
 }): Promise<WebSocket> {
   try {
     return await createAuthenticatedWebSocket(options.preloadedWsToken);
   } catch (err) {
-    if (err instanceof WebSocketAuthError && err.status === 401 && options.canUseGuestFallback) {
-      const refreshed = await options.createGuestSession();
-      return createAuthenticatedWebSocket(refreshed.wsToken);
+    if (err instanceof WebSocketAuthError && options.canUseGuestFallback) {
+      try {
+        const refreshed = await options.createGuestSession();
+        if (refreshed.wsToken) {
+          return createAuthenticatedWebSocket(refreshed.wsToken);
+        }
+      } catch {
+        // Fall through cleanly to zero-auth anonymous WebSocket connection
+      }
     }
-    throw err;
+    return connectDirectAnonymousWebSocket(options.language);
   }
 }

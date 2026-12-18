@@ -11,7 +11,7 @@ import {
   MatchPreferences,
   ReportReason,
 } from '@randomvibz/shared';
-import { SessionStatus, SignalType } from '@prisma/client';
+import { SessionStatus, SignalType, UserRole } from '@prisma/client';
 import { config, isOriginAllowed } from '../config.js';
 import { MatchingService } from '../services/matching.js';
 import { PubSubService, PUBSUB_CHANNELS } from '../services/pubsub.js';
@@ -310,40 +310,93 @@ export function setupWebSocket(app: FastifyInstance) {
         isClosed = true;
       });
 
+      const queryData = request.query as { token?: string; presenceId?: string; lang?: string };
       const token =
-        (request.query as { token?: string })?.token ||
+        queryData?.token ||
         request.cookies?.accessToken ||
-        request.headers.authorization?.replace('Bearer ', '');
-
-      if (!token) {
-        connection.close(4001, 'Authentication required');
-        return;
-      }
+        request.headers.authorization?.replace(/^Bearer\s+/i, '');
 
       try {
-        const decoded = jwt.verify(token, config.JWT_SECRET) as JwtPayload;
-        const user = await fastify.prisma.user.findUnique({
-          where: { id: decoded.sub },
-          select: {
-            id: true,
-            isActive: true,
-            isSuspended: true,
-            isAdult: true,
-            onboardingCompleted: true,
-            role: true,
-          },
-        });
+        let user: {
+          id: string;
+          email: string;
+          username: string;
+          isActive: boolean;
+          isSuspended: boolean;
+          isAdult: boolean;
+          onboardingCompleted: boolean;
+          role: UserRole;
+        } | null = null;
+        let decoded: JwtPayload | null = null;
 
-        if (isClosed) return;
+        if (token) {
+          try {
+            const verified = jwt.verify(token, config.JWT_SECRET) as JwtPayload;
+            const found = await fastify.prisma.user.findUnique({
+              where: { id: verified.sub },
+              select: {
+                id: true,
+                email: true,
+                username: true,
+                isActive: true,
+                isSuspended: true,
+                isAdult: true,
+                onboardingCompleted: true,
+                role: true,
+              },
+            });
 
-        if (!user || !user.isActive || user.isSuspended) {
-          connection.close(4002, 'Account disabled or suspended');
-          return;
+            if (isClosed) return;
+
+            if (found && (!found.isActive || found.isSuspended)) {
+              connection.close(4002, 'Account disabled or suspended');
+              return;
+            }
+
+            if (found && found.isAdult && found.onboardingCompleted) {
+              user = found;
+              decoded = verified;
+            }
+          } catch {
+            // Fall through to zero-auth anonymous visitor session when token is expired or invalid
+          }
         }
 
-        if (!user.isAdult || !user.onboardingCompleted) {
-          connection.close(4005, '18+ onboarding required');
-          return;
+        if (!user || !decoded) {
+          const anonCode = crypto.randomBytes(4).toString('hex');
+          const safeLang =
+            queryData?.lang && /^[a-zA-Z]{2,5}$/.test(queryData.lang) ? queryData.lang : 'en';
+          user = await fastify.prisma.user.create({
+            data: {
+              email: `anon_${anonCode}@guest.randomvibz.local`,
+              username: `guest_${anonCode}`,
+              displayName: 'Stranger',
+              isAdult: true,
+              onboardingCompleted: true,
+              termsAcceptedAt: new Date(),
+              language: safeLang,
+              status: UserStatus.ONLINE,
+            },
+            select: {
+              id: true,
+              email: true,
+              username: true,
+              isActive: true,
+              isSuspended: true,
+              isAdult: true,
+              onboardingCompleted: true,
+              role: true,
+            },
+          });
+
+          if (isClosed) return;
+
+          decoded = {
+            sub: user.id,
+            email: user.email,
+            username: user.username,
+            role: user.role,
+          };
         }
 
         // Replace any prior active tab/socket for the same user cleanly to prevent simultaneous multi-session conflicts
@@ -369,7 +422,7 @@ export function setupWebSocket(app: FastifyInstance) {
         if (isClosed) return;
 
         isReady = true;
-        send(connection, { type: 'HEARTBEAT_ACK' });
+        send(connection, { type: 'HEARTBEAT_ACK', selfUserId: user.id });
         broadcastOnlineCount();
 
         for (const frame of earlyFrames.splice(0)) {
@@ -404,13 +457,8 @@ export function setupWebSocket(app: FastifyInstance) {
           logger.error({ err, userId: connection.userId }, 'WebSocket connection error');
         });
       } catch (err) {
-        if (err instanceof jwt.TokenExpiredError) {
-          connection.close(4003, 'Token expired');
-        } else if (err instanceof jwt.JsonWebTokenError) {
-          connection.close(4004, 'Invalid token');
-        } else {
-          connection.close(4000, 'Authentication failed');
-        }
+        logger.error({ err }, 'WebSocket connection setup failed');
+        connection.close(4000, 'Connection failed');
       }
     });
   });

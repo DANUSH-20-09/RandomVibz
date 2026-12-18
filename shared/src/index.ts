@@ -449,6 +449,7 @@ export const UserReportedMessage = z.object({
 
 export const HeartbeatAckMessage = z.object({
   type: z.literal('HEARTBEAT_ACK'),
+  selfUserId: z.string().optional(),
 });
 
 export const OnlineCountMessage = z.object({

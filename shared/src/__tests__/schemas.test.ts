@@ -160,5 +160,9 @@ describe('@randomvibz/shared schemas', () => {
     expect(
       ServerMessage.safeParse({ type: 'PARTNER_TYPING', sessionId: sid, isTyping: 'yes' }).success
     ).toBe(false);
+    expect(
+      ServerMessage.safeParse({ type: 'HEARTBEAT_ACK', selfUserId: 'user-123' }).success
+    ).toBe(true);
+    expect(ServerMessage.safeParse({ type: 'HEARTBEAT_ACK' }).success).toBe(true);
   });
 });
