@@ -2,8 +2,20 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 
+const configuredSiteUrl = (process.env.VITE_SITE_URL || 'https://randomvibz.com')
+  .trim()
+  .replace(/\/+$/, '');
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: 'randomvibz-canonical-meta',
+      transformIndexHtml(html) {
+        return html.replace(/https:\/\/randomvibz\.com/g, configuredSiteUrl);
+      },
+    },
+  ],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

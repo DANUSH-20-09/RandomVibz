@@ -37,6 +37,7 @@ const backendEnv = {
   PORT: String(BACKEND_PORT),
   HOST: '127.0.0.1',
   DATABASE_URL: `postgresql://postgres:postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable&pgbouncer=true&connection_limit=1`,
+  DIRECT_URL: `postgresql://postgres:postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
   REDIS_URL: `redis://127.0.0.1:${REDIS_PORT}`,
   FRONTEND_URL: `http://localhost:${FRONTEND_PORT}`,
   JWT_SECRET:

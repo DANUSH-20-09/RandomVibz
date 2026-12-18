@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { FastifyReply } from 'fastify';
 import { PrismaClient, UserRole } from '@prisma/client';
-import { config } from '../config.js';
+import { config, getAllowedFrontendOrigins } from '../config.js';
 
 export interface TokenUser {
   id: string;
@@ -58,39 +58,48 @@ export async function issueSessionTokens(user: TokenUser, prisma: PrismaClient) 
   return { accessToken, refreshToken, tokenId, expiresAt };
 }
 
+export function getCookiePolicy() {
+  const configuredOrigins = getAllowedFrontendOrigins();
+  const isHttpsProd =
+    config.NODE_ENV === 'production' &&
+    configuredOrigins.some((origin) => origin.startsWith('https://'));
+  const domain = config.COOKIE_DOMAIN;
+  // Same parent domain (e.g. .randomvibz.com) works cleanly with SameSite=Lax even under Safari ITP;
+  // separate public domains (e.g. vercel.app + onrender.com) require SameSite=None + Secure.
+  const sameSite: 'lax' | 'none' = isHttpsProd ? (domain ? 'lax' : 'none') : 'lax';
+  return {
+    httpOnly: true,
+    secure: isHttpsProd,
+    sameSite,
+    ...(domain ? { domain } : {}),
+  };
+}
+
 export function setAuthCookies(
   reply: FastifyReply,
   tokens: { accessToken: string; refreshToken: string }
 ) {
-  const configuredOrigins = config.FRONTEND_URL.split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-  // Cross-origin Vercel + Render HTTPS requires SameSite=None + Secure; local HTTP uses Lax
-  const isHttpsProd =
-    config.NODE_ENV === 'production' && configuredOrigins.some((origin) => origin.startsWith('https://'));
-  const sameSiteMode: 'lax' | 'none' = isHttpsProd ? 'none' : 'lax';
+  const cookieBase = getCookiePolicy();
 
   reply.setCookie('accessToken', tokens.accessToken, {
-    httpOnly: true,
-    secure: isHttpsProd,
-    sameSite: sameSiteMode,
+    ...cookieBase,
     maxAge: 15 * 60,
     path: '/',
   });
 
   reply.setCookie('refreshToken', tokens.refreshToken, {
-    httpOnly: true,
-    secure: isHttpsProd,
-    sameSite: sameSiteMode,
+    ...cookieBase,
     maxAge: 7 * 24 * 60 * 60,
     path: '/api/auth',
   });
 }
 
 export function clearAuthCookies(reply: FastifyReply) {
-  reply.clearCookie('accessToken', { path: '/' });
-  reply.clearCookie('refreshToken', { path: '/api/auth' });
-  reply.clearCookie('refreshToken', { path: '/api/auth/refresh' });
+  const { domain } = getCookiePolicy();
+  const domainOpt = domain ? { domain } : {};
+  reply.clearCookie('accessToken', { path: '/', ...domainOpt });
+  reply.clearCookie('refreshToken', { path: '/api/auth', ...domainOpt });
+  reply.clearCookie('refreshToken', { path: '/api/auth/refresh', ...domainOpt });
 }
 
 export function generateUsernameFromEmail(email: string): string {

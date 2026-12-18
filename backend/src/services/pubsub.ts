@@ -1,6 +1,7 @@
 // Random Vibz Backend - Redis Pub/Sub Service
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import { logger } from '../utils/logger.js';
+import { createRedisClient } from '../utils/redis.js';
 
 export interface PubSubMessage {
   type: string;
@@ -14,15 +15,8 @@ export class PubSubService {
   private handlers: Map<string, Set<(payload: unknown) => void>> = new Map();
 
   constructor(redisUrl: string) {
-    this.publisher = new Redis(redisUrl, {
-      maxRetriesPerRequest: 3,
-      lazyConnect: true,
-    });
-
-    this.subscriber = new Redis(redisUrl, {
-      maxRetriesPerRequest: 3,
-      lazyConnect: true,
-    });
+    this.publisher = createRedisClient(redisUrl, 'pubsub-publisher');
+    this.subscriber = createRedisClient(redisUrl, 'pubsub-subscriber', { isSubscriber: true });
 
     this.subscriber.on('message', (channel: string, message: string) => {
       try {

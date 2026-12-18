@@ -43,6 +43,7 @@ services:
       PORT: 3000
       HOST: 0.0.0.0
       DATABASE_URL: postgresql://app_user:postgres@postgres:5432/randomvibz
+      DIRECT_URL: postgresql://app_user:postgres@postgres:5432/randomvibz
       REDIS_URL: redis://redis:6379
       JWT_SECRET: dev-jwt-secret-key-min-32-characters-long
       JWT_ACCESS_EXPIRY: 15m

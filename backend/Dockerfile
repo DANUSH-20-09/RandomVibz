@@ -45,8 +45,9 @@ RUN npm run build --workspace=shared
 
 # Generate Prisma client & build backend TypeScript
 WORKDIR /app/backend
-RUN npx prisma generate
-RUN npm run build
+RUN DATABASE_URL="postgresql://build:build@localhost:5432/build" \
+    DIRECT_URL="postgresql://build:build@localhost:5432/build" \
+    npm run build
 
 # ============================================
 # Stage 4: Production

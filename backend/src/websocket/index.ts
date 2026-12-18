@@ -12,7 +12,7 @@ import {
   ReportReason,
 } from '@randomvibz/shared';
 import { SessionStatus, SignalType } from '@prisma/client';
-import { config } from '../config.js';
+import { config, isOriginAllowed } from '../config.js';
 import { MatchingService } from '../services/matching.js';
 import { PubSubService, PUBSUB_CHANNELS } from '../services/pubsub.js';
 import { evaluateReportThreshold, sanitizeChatText } from '../services/moderation.js';
@@ -196,6 +196,12 @@ export function setupWebSocket(app: FastifyInstance) {
   app.register(async function wsRoutes(fastify) {
     // Public lightweight WebSocket stream for instant online user counter updates
     fastify.get('/ws/presence', { websocket: true }, (connection: WebSocket, request: FastifyRequest) => {
+      if (!isOriginAllowed(request.headers.origin)) {
+        logger.warn({ origin: request.headers.origin }, 'Rejected disallowed WebSocket origin (/ws/presence)');
+        connection.close(4003, 'Origin not allowed');
+        return;
+      }
+
       const rawClientId = (request.query as { clientId?: string })?.clientId;
       const clientId =
         rawClientId && /^[a-zA-Z0-9_-]{4,80}$/.test(rawClientId)
@@ -246,6 +252,12 @@ export function setupWebSocket(app: FastifyInstance) {
     });
 
     fastify.get('/ws', { websocket: true }, async (connection: AuthenticatedWebSocket, request: FastifyRequest) => {
+      if (!isOriginAllowed(request.headers.origin)) {
+        logger.warn({ origin: request.headers.origin }, 'Rejected disallowed WebSocket origin (/ws)');
+        connection.close(4003, 'Origin not allowed');
+        return;
+      }
+
       const queryParams = request.query as { token?: string; presenceId?: string };
       const rawPresenceId = queryParams?.presenceId;
       if (rawPresenceId && /^[a-zA-Z0-9_-]{4,80}$/.test(rawPresenceId)) {

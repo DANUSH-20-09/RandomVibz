@@ -4,7 +4,7 @@ import Stripe from 'stripe';
 import Razorpay from 'razorpay';
 import { PrismaClient, PaymentProvider, PaymentStatus, MembershipStatus, GenderOption, Prisma } from '@prisma/client';
 import type { MembershipDuration } from '@randomvibz/shared';
-import { config } from '../config.js';
+import { config, getPrimaryFrontendUrl } from '../config.js';
 import { logger } from '../utils/logger.js';
 import { computeCheckoutPricingForCountry } from './geo.service.js';
 
@@ -339,8 +339,8 @@ export async function createCheckoutForUser(
         durationMs: String(lockedPricing.durationMs),
         durationLabel: lockedPricing.durationLabel,
       },
-      success_url: `${config.FRONTEND_URL}/payment?provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${config.FRONTEND_URL}/payment?canceled=1`,
+      success_url: `${getPrimaryFrontendUrl()}/payment?provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${getPrimaryFrontendUrl()}/payment?canceled=1`,
     });
 
     await prisma.paymentTransaction.create({

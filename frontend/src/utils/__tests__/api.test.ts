@@ -1,25 +1,23 @@
 import { describe, it, expect } from 'vitest';
-import { resolveApiUrl, resolveWsUrl, normalizeBackendBase } from '../api';
+import { resolveApiUrl, resolveWsUrl, normalizeBaseUrl } from '../api';
 import { buildFallbackIceServers, formatMediaPermissionError } from '../../hooks/useWebRTC';
 
 describe('API / WS cross-origin URL resolution & WebRTC helpers', () => {
-  it('keeps relative API paths locally and prepends VITE_BACKEND_URL in split deployments', () => {
-    expect(normalizeBackendBase(' https://api.randomvibz.com/ ')).toBe('https://api.randomvibz.com');
+  it('keeps relative API paths locally and resolves VITE_API_URL in split deployments', () => {
+    expect(normalizeBaseUrl(' https://api.randomvibz.com/ ')).toBe('https://api.randomvibz.com');
     expect(resolveApiUrl('/api/health', '')).toBe('/api/health');
-    expect(resolveApiUrl('api/health', 'https://randomvibz-api.onrender.com/')).toBe(
-      'https://randomvibz-api.onrender.com/api/health'
+    expect(resolveApiUrl('api/health', 'https://api.randomvibz.com/')).toBe(
+      'https://api.randomvibz.com/api/health'
     );
     expect(resolveApiUrl('https://other.example.com/hook', 'https://api.example.com')).toBe(
       'https://other.example.com/hook'
     );
   });
 
-  it('converts https/http backend bases into wss/ws WebSocket URLs cleanly', () => {
-    expect(resolveWsUrl('/ws', 'https://randomvibz-api.onrender.com/')).toBe(
-      'wss://randomvibz-api.onrender.com/ws'
-    );
-    expect(resolveWsUrl('/ws/presence', 'http://localhost:3001')).toBe(
-      'ws://localhost:3001/ws/presence'
+  it('resolves explicit VITE_WS_URL and derives wss:// from HTTPS API URL cleanly', () => {
+    expect(resolveWsUrl('/ws', 'wss://api.randomvibz.com/')).toBe('wss://api.randomvibz.com/ws');
+    expect(resolveWsUrl('/ws/presence', 'https://api.randomvibz.com/')).toBe(
+      'wss://api.randomvibz.com/ws/presence'
     );
   });
 

@@ -3,11 +3,12 @@ import { z } from 'zod';
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'staging', 'production', 'test']).default('development'),
-  PORT: z.coerce.number().default(3000),
+  PORT: z.coerce.number().default(3001),
   HOST: z.string().default('0.0.0.0'),
 
-  // Database
+  // Database (Pooled URL + optional direct/non-pooled URL for Neon / Supabase migrations)
   DATABASE_URL: z.string().url(),
+  DIRECT_URL: z.string().url().optional(),
 
   // Redis
   REDIS_URL: z.string().url().default('redis://localhost:6379'),
@@ -58,15 +59,23 @@ const envSchema = z.object({
   RATE_LIMIT_MAX: z.coerce.number().default(100),
   RATE_LIMIT_WINDOW: z.string().default('1 minute'),
 
+  // Cookie parent domain for custom subdomains (e.g., ".randomvibz.com")
+  COOKIE_DOMAIN: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+
   // Logging
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
 });
 
 const testConfig = {
   NODE_ENV: 'test' as const,
-  PORT: 3000,
+  PORT: 3001,
   HOST: '0.0.0.0',
   DATABASE_URL: 'postgresql://test:test@localhost:5432/test',
+  DIRECT_URL: 'postgresql://test:test@localhost:5432/test',
   REDIS_URL: 'redis://localhost:6379',
   JWT_SECRET: 'test-jwt-secret-key-min-32-characters-long',
   JWT_ACCESS_EXPIRY: '15m',
@@ -84,6 +93,7 @@ const testConfig = {
   FRONTEND_URL: 'http://localhost:5173',
   RATE_LIMIT_MAX: 100,
   RATE_LIMIT_WINDOW: '1 minute',
+  COOKIE_DOMAIN: undefined as string | undefined,
   LOG_LEVEL: 'info' as const,
 };
 
@@ -102,6 +112,43 @@ if (!parsed.success) {
 export const config = parsed.success ? parsed.data : testConfig;
 
 export type Config = typeof config;
+
+export function parseFrontendOrigins(rawFrontendUrl: string): string[] {
+  return rawFrontendUrl
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
+export function getAllowedFrontendOrigins(): string[] {
+  return parseFrontendOrigins(config.FRONTEND_URL);
+}
+
+export function getPrimaryFrontendUrl(): string {
+  return getAllowedFrontendOrigins()[0] || 'http://localhost:5173';
+}
+
+export function checkOriginAllowed(
+  origin: string | undefined,
+  allowedOrigins: string[],
+  nodeEnv: string
+): boolean {
+  if (!origin) return true;
+  const normalized = origin.trim().replace(/\/+$/, '');
+  if (allowedOrigins.includes(normalized)) return true;
+
+  if (
+    nodeEnv !== 'production' &&
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalized)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isOriginAllowed(origin: string | undefined): boolean {
+  return checkOriginAllowed(origin, getAllowedFrontendOrigins(), config.NODE_ENV);
+}
 
 export function isGoogleOAuthConfigured(): boolean {
   const id = config.GOOGLE_CLIENT_ID?.trim() || '';

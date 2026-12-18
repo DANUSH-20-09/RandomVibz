@@ -4,8 +4,10 @@ import cors from '@fastify/cors';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import websocket from '@fastify/websocket';
-import { config } from '../config.js';
+import { config, isOriginAllowed } from '../config.js';
 import { logger } from '../utils/logger.js';
+import { createRedisClient } from '../utils/redis.js';
+import { getCookiePolicy } from '../services/auth-tokens.js';
 import { PrismaClient } from '@prisma/client';
 import { Redis } from 'ioredis';
 import { PubSubService } from '../services/pubsub.js';
@@ -25,24 +27,9 @@ export async function registerPlugins(app: FastifyInstance) {
   registerZodCompiler(app);
 
   // CORS (supports comma-separated FRONTEND_URL origins + localhost in non-production)
-  const allowedOrigins = config.FRONTEND_URL.split(',')
-    .map((o) => o.trim())
-    .filter(Boolean);
-
   await app.register(cors, {
     origin: (origin, cb) => {
-      if (!origin) {
-        cb(null, true);
-        return;
-      }
-      if (allowedOrigins.includes(origin)) {
-        cb(null, true);
-        return;
-      }
-      if (
-        config.NODE_ENV !== 'production' &&
-        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
-      ) {
+      if (isOriginAllowed(origin)) {
         cb(null, true);
         return;
       }
@@ -57,11 +44,7 @@ export async function registerPlugins(app: FastifyInstance) {
   await app.register(cookie, {
     secret: config.JWT_SECRET,
     hook: 'onRequest',
-    parseOptions: {
-      httpOnly: true,
-      secure: config.NODE_ENV === 'production',
-      sameSite: 'lax',
-    },
+    parseOptions: getCookiePolicy(),
   });
 
   // Rate limiting
@@ -94,18 +77,8 @@ export async function registerPlugins(app: FastifyInstance) {
     await prisma.$disconnect();
   });
 
-  // Redis Client
-  const redis = new Redis(config.REDIS_URL, {
-    maxRetriesPerRequest: 3,
-    retryStrategy: (times) => {
-      if (times > 3) return null; // Stop retrying
-      return Math.min(times * 200, 2000);
-    },
-    lazyConnect: true,
-  });
-
-  redis.on('error', (err) => logger.error(err, 'Redis connection error'));
-  redis.on('connect', () => logger.info('Redis connected'));
+  // Redis Client (supports local redis:// and Upstash TLS rediss://)
+  const redis = createRedisClient(config.REDIS_URL, 'primary');
 
   await redis.connect();
   app.decorate('redis', redis);

@@ -1,22 +1,28 @@
 // RandomVibz Frontend - Cross-Origin API & WebSocket URL Resolver
 
-const rawBackendUrl = (import.meta.env.VITE_BACKEND_URL as string | undefined)?.trim() || '';
+const rawApiUrl =
+  (import.meta.env.VITE_API_URL as string | undefined) ||
+  (import.meta.env.VITE_BACKEND_URL as string | undefined) ||
+  '';
 
-export function normalizeBackendBase(baseUrl: string): string {
+const rawWsUrl = (import.meta.env.VITE_WS_URL as string | undefined) || '';
+
+export function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.trim().replace(/\/+$/, '');
 }
 
-const DEFAULT_BACKEND_BASE = normalizeBackendBase(rawBackendUrl);
+const DEFAULT_API_BASE = normalizeBaseUrl(rawApiUrl);
+const DEFAULT_WS_BASE = normalizeBaseUrl(rawWsUrl);
 
 /**
- * Resolves a backend API path (e.g. '/api/health') against VITE_BACKEND_URL
- * when frontend and backend are deployed on separate origins (Vercel + Render),
- * or keeps relative paths for local Vite proxy / same-origin deployments.
+ * Resolves a backend API path (e.g. '/api/health') against VITE_API_URL
+ * (or legacy VITE_BACKEND_URL fallback) in split-origin cloud deployments,
+ * or preserves relative paths for local Vite proxy / same-origin hosting.
  */
-export function resolveApiUrl(path: string, backendBase = DEFAULT_BACKEND_BASE): string {
+export function resolveApiUrl(path: string, apiBase = DEFAULT_API_BASE): string {
   if (/^https?:\/\//i.test(path)) return path;
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const cleanBase = normalizeBackendBase(backendBase);
+  const cleanBase = normalizeBaseUrl(apiBase);
   if (!cleanBase) return normalizedPath;
   return `${cleanBase}${normalizedPath}`;
 }
@@ -26,11 +32,15 @@ export function apiUrl(path: string): string {
 }
 
 /**
- * Resolves a WebSocket endpoint path (e.g. '/ws', '/ws/presence') to wss:// or ws://.
+ * Resolves a WebSocket endpoint path (e.g. '/ws', '/ws/presence') against
+ * VITE_WS_URL, falling back to VITE_API_URL (https -> wss) or current origin.
  */
-export function resolveWsUrl(path: string, backendBase = DEFAULT_BACKEND_BASE): string {
+export function resolveWsUrl(
+  path: string,
+  wsOrApiBase = DEFAULT_WS_BASE || DEFAULT_API_BASE
+): string {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const cleanBase = normalizeBackendBase(backendBase);
+  const cleanBase = normalizeBaseUrl(wsOrApiBase);
   if (cleanBase) {
     const wsBase = cleanBase
       .replace(/^https:\/\//i, 'wss://')
@@ -41,7 +51,7 @@ export function resolveWsUrl(path: string, backendBase = DEFAULT_BACKEND_BASE): 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     return `${proto}//${window.location.host}${normalizedPath}`;
   }
-  return `ws://localhost:3000${normalizedPath}`;
+  return normalizedPath;
 }
 
 export function wsUrl(path: string): string {
