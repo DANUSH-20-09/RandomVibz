@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { GlassCard, GlassButton, PageTransition } from '../components/ui';
-import { apiUrl } from '../utils/api';
+import { apiFetch } from '../utils/api';
 
 type TabId = 'account' | 'privacy' | 'blocked' | 'danger';
 
@@ -37,7 +37,7 @@ export function SettingsPage() {
   const { data: blockedUsers = [], isLoading: blockedLoading } = useQuery<BlockedUserItem[]>({
     queryKey: ['safety', 'blocked'],
     queryFn: async () => {
-      const res = await fetch(apiUrl('/api/safety/blocked'), { credentials: 'include' });
+      const res = await apiFetch('/api/safety/blocked');
       const json = await res.json();
       return json?.data?.blocked ?? [];
     },
@@ -60,7 +60,7 @@ export function SettingsPage() {
 
   const handleUnblock = async (targetId: string) => {
     try {
-      await fetch(apiUrl(`/api/safety/block/${targetId}`), {
+      await apiFetch(`/api/safety/block/${targetId}`, {
         method: 'DELETE',
         credentials: 'include',
       });
@@ -71,8 +71,22 @@ export function SettingsPage() {
     }
   };
 
-  const handleExport = () => {
-    window.location.href = apiUrl('/api/user/export');
+  const handleExport = async () => {
+    try {
+      const res = await apiFetch('/api/user/export');
+      if (!res.ok) throw new Error('Export failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'randomvibz-export.json';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setErrorMessage('Failed to export account data.');
+    }
   };
 
   const handleDeleteAccount = async () => {

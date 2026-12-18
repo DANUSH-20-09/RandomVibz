@@ -34,6 +34,19 @@ import { hashPassword, verifyPassword } from '../services/password.js';
 import { logger } from '../utils/logger.js';
 
 export async function registerAuthRoutes(app: FastifyInstance) {
+  const readIncomingAccessToken = (request: {
+    cookies?: { accessToken?: string };
+    headers: { authorization?: string };
+  }): string | undefined => {
+    const cookieToken = request.cookies?.accessToken;
+    if (cookieToken) return cookieToken;
+    const authHeader = request.headers.authorization;
+    if (authHeader?.toLowerCase().startsWith('bearer ')) {
+      return authHeader.slice(7).trim() || undefined;
+    }
+    return undefined;
+  };
+
   // Public Google OAuth client configuration (never exposes secret)
   app.get('/api/auth/config', async () => ({
     success: true,
@@ -51,8 +64,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const { language, country, displayName } = request.body;
 
-      // Reuse existing authenticated user session cleanly if cookie is already valid
-      const existingToken = request.cookies?.accessToken;
+      // Reuse existing authenticated user session cleanly if cookie or Bearer token is already valid
+      const existingToken = readIncomingAccessToken(request);
       let user = null;
       if (existingToken) {
         try {
@@ -124,6 +137,10 @@ export async function registerAuthRoutes(app: FastifyInstance) {
             createdAt: user.createdAt.toISOString(),
           },
           wsToken,
+          tokens: {
+            accessToken: tokens.accessToken,
+            expiresIn: config.JWT_ACCESS_EXPIRY,
+          },
         },
       };
     }
@@ -256,9 +273,9 @@ export async function registerAuthRoutes(app: FastifyInstance) {
 
       const passwordHash = await hashPassword(password);
 
-      // Upgrade active guest session in-place if cookie exists cleanly
+      // Upgrade active guest session in-place if cookie or Bearer token exists cleanly
       let user = null;
-      const existingToken = request.cookies?.accessToken;
+      const existingToken = readIncomingAccessToken(request);
       if (existingToken) {
         try {
           const decoded = jwt.verify(existingToken, config.JWT_SECRET) as { sub: string };

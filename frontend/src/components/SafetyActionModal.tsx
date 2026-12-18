@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Flag, Ban, X, CheckCircle2 } from 'lucide-react';
 import { ReportReason } from '@randomvibz/shared';
 import { GlassCard, GlassButton } from './ui';
-import { apiUrl } from '../utils/api';
+import { apiFetch } from '../utils/api';
 
 interface SafetyActionModalProps {
   isOpen: boolean;
@@ -46,7 +46,7 @@ export function SafetyActionModal({
     setSubmitting(true);
 
     try {
-      const reportRes = await fetch(apiUrl('/api/safety/report'), {
+      const reportRes = await apiFetch('/api/safety/report', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',

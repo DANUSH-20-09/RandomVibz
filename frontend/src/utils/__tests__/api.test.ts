@@ -1,8 +1,30 @@
-import { describe, it, expect } from 'vitest';
-import { resolveApiUrl, resolveWsUrl, normalizeBaseUrl } from '../api';
+import { describe, it, expect, afterEach } from 'vitest';
+import {
+  resolveApiUrl,
+  resolveWsUrl,
+  normalizeBaseUrl,
+  setStoredAccessToken,
+  getStoredAccessToken,
+  buildAuthHeaders,
+} from '../api';
 import { buildFallbackIceServers, formatMediaPermissionError } from '../../hooks/useWebRTC';
 
 describe('API / WS cross-origin URL resolution & WebRTC helpers', () => {
+  afterEach(() => {
+    setStoredAccessToken(null);
+  });
+
+  it('stores and clears Bearer access tokens cleanly for Safari cross-origin fallback', () => {
+    expect(getStoredAccessToken()).toBeNull();
+    setStoredAccessToken('jwt_mobile_token_123');
+    expect(getStoredAccessToken()).toBe('jwt_mobile_token_123');
+    expect(buildAuthHeaders({ 'Content-Type': 'application/json' })).toEqual({
+      'content-type': 'application/json',
+      Authorization: 'Bearer jwt_mobile_token_123',
+    });
+    setStoredAccessToken(null);
+    expect(getStoredAccessToken()).toBeNull();
+  });
   it('keeps relative API paths locally and resolves VITE_API_URL in split deployments', () => {
     expect(normalizeBaseUrl(' https://api.randomvibz.com/ ')).toBe('https://api.randomvibz.com');
     expect(resolveApiUrl('/api/health', '')).toBe('/api/health');

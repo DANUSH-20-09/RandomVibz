@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Crown, Calendar, CheckCircle2, RefreshCw, XCircle } from 'lucide-react';
 import { GlassCard, GlassBadge, GlassButton, LoadingView, PageTransition } from '../components/ui';
-import { apiUrl } from '../utils/api';
+import { apiFetch } from '../utils/api';
 
 export function SubscriptionPage() {
   const queryClient = useQueryClient();
@@ -14,7 +14,7 @@ export function SubscriptionPage() {
   const { data, isLoading } = useQuery({
     queryKey: ['membership', 'status'],
     queryFn: async () => {
-      const res = await fetch(apiUrl('/api/membership/status'), { credentials: 'include' });
+      const res = await apiFetch('/api/membership/status');
       const json = await res.json();
       if (!json.success) throw new Error('Unable to load subscription');
       return json.data;
@@ -26,7 +26,7 @@ export function SubscriptionPage() {
     setFeedback('');
     setActionLoading(true);
     try {
-      const res = await fetch(apiUrl(endpoint), { method: 'POST', credentials: 'include' });
+      const res = await apiFetch(endpoint, { method: 'POST' });
       const json = await res.json();
       if (!res.ok || !json.success) {
         throw new Error(json.error?.message || 'Unable to update subscription.');

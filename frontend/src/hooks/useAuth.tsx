@@ -10,7 +10,7 @@ import {
   EmailRegisterInput,
 } from '@randomvibz/shared';
 import { getSavedDisplayName } from '../utils/displayName';
-import { apiUrl } from '../utils/api';
+import { apiFetch, setStoredAccessToken } from '../utils/api';
 
 interface AuthContextType {
   user: UserProfile | null;
@@ -32,19 +32,25 @@ const AuthContext = createContext<AuthContextType | null>(null);
 
 const API_BASE = '/api';
 
+interface AuthTokenPayload {
+  tokens?: { accessToken?: string };
+}
+
 async function fetchApi<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(apiUrl(`${API_BASE}${endpoint}`), {
+  const res = await apiFetch(`${API_BASE}${endpoint}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
       ...options.headers,
     },
-    credentials: 'include',
   });
 
   const data = (await res.json()) as ApiResponse<unknown> & T;
 
   if (!res.ok) {
+    if (res.status === 401) {
+      setStoredAccessToken(null);
+    }
     const err = new Error(data.error?.message || 'Request failed') as Error & { code?: string };
     err.code = data.error?.code;
     throw err;
@@ -65,8 +71,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queryFn: async () => {
       try {
         const res = await fetchApi<ApiResponse<{ user: UserProfile | null }>>('/auth/me');
+        if (!res.data?.user) {
+          setStoredAccessToken(null);
+        }
         return res.data?.user ?? null;
       } catch {
+        setStoredAccessToken(null);
         return null;
       }
     },
@@ -80,11 +90,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const googleLoginMutation = useMutation({
     mutationFn: (credential: string) =>
-      fetchApi<ApiResponse<{ user: UserProfile }>>('/auth/google', {
+      fetchApi<ApiResponse<{ user: UserProfile } & AuthTokenPayload>>('/auth/google', {
         method: 'POST',
         body: JSON.stringify({ credential }),
       }),
     onSuccess: (res) => {
+      if (res.data?.tokens?.accessToken) {
+        setStoredAccessToken(res.data.tokens.accessToken);
+      }
       if (res.data?.user) {
         queryClient.setQueryData(['auth', 'me'], res.data.user);
       }
@@ -93,11 +106,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const emailLoginMutation = useMutation({
     mutationFn: (payload: EmailLoginInput) =>
-      fetchApi<ApiResponse<{ user: UserProfile }>>('/auth/email/login', {
+      fetchApi<ApiResponse<{ user: UserProfile } & AuthTokenPayload>>('/auth/email/login', {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
     onSuccess: (res) => {
+      if (res.data?.tokens?.accessToken) {
+        setStoredAccessToken(res.data.tokens.accessToken);
+      }
       if (res.data?.user) {
         queryClient.setQueryData(['auth', 'me'], res.data.user);
       }
@@ -106,11 +122,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const emailRegisterMutation = useMutation({
     mutationFn: (payload: EmailRegisterInput) =>
-      fetchApi<ApiResponse<{ user: UserProfile }>>('/auth/email/register', {
+      fetchApi<ApiResponse<{ user: UserProfile } & AuthTokenPayload>>('/auth/email/register', {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
     onSuccess: (res) => {
+      if (res.data?.tokens?.accessToken) {
+        setStoredAccessToken(res.data.tokens.accessToken);
+      }
       if (res.data?.user) {
         queryClient.setQueryData(['auth', 'me'], res.data.user);
       }
@@ -120,12 +139,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const guestSessionMutation = useMutation({
     mutationFn: (payload: GuestAuthInput) => {
       const savedName = payload.displayName ?? getSavedDisplayName();
-      return fetchApi<ApiResponse<{ user: UserProfile; wsToken?: string }>>('/auth/guest', {
-        method: 'POST',
-        body: JSON.stringify(savedName ? { ...payload, displayName: savedName } : payload),
-      });
+      return fetchApi<ApiResponse<{ user: UserProfile; wsToken?: string } & AuthTokenPayload>>(
+        '/auth/guest',
+        {
+          method: 'POST',
+          body: JSON.stringify(savedName ? { ...payload, displayName: savedName } : payload),
+        }
+      );
     },
     onSuccess: (res) => {
+      if (res.data?.tokens?.accessToken) {
+        setStoredAccessToken(res.data.tokens.accessToken);
+      }
       if (res.data?.user) {
         queryClient.setQueryData(['auth', 'me'], res.data.user);
       }
@@ -148,6 +173,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logoutMutation = useMutation({
     mutationFn: () => fetchApi<ApiResponse>('/auth/logout', { method: 'POST' }),
     onSuccess: () => {
+      setStoredAccessToken(null);
       queryClient.setQueryData(['auth', 'me'], null);
       queryClient.clear();
     },
@@ -156,6 +182,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logoutAllMutation = useMutation({
     mutationFn: () => fetchApi<ApiResponse>('/auth/logout-all', { method: 'POST' }),
     onSuccess: () => {
+      setStoredAccessToken(null);
       queryClient.setQueryData(['auth', 'me'], null);
       queryClient.clear();
     },
@@ -164,6 +191,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const deleteAccountMutation = useMutation({
     mutationFn: () => fetchApi<ApiResponse>('/user/account', { method: 'DELETE' }),
     onSuccess: () => {
+      setStoredAccessToken(null);
       queryClient.setQueryData(['auth', 'me'], null);
       queryClient.clear();
     },

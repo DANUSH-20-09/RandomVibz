@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import type { RtcIceCandidatePayload, RtcSessionDescriptionPayload } from '@randomvibz/shared';
-import { apiUrl } from '../utils/api';
+import { apiFetch } from '../utils/api';
 
 const DEFAULT_STUN_SERVERS: string[] = [
   'stun:stun.l.google.com:19302',
@@ -199,7 +199,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
   const fetchIceServers = useCallback(async (): Promise<RTCIceServer[]> => {
     const fallbackServers = buildFallbackIceServers();
     try {
-      const res = await fetch(apiUrl('/api/webrtc/turn'), { credentials: 'include' });
+      const res = await apiFetch('/api/webrtc/turn');
       const data = await res.json();
       if (data?.success && data?.data?.urls) {
         const backendServer: RTCIceServer = {

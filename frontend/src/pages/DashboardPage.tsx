@@ -23,7 +23,7 @@ import {
   getSavedDisplayName,
 } from '../utils/displayName';
 import { GlassCard, GlassBadge, PageTransition } from '../components/ui';
-import { apiUrl } from '../utils/api';
+import { apiFetch } from '../utils/api';
 
 interface UserStatsData {
   textChats: number;
@@ -48,7 +48,7 @@ export function DashboardPage() {
   const { data: stats } = useQuery<UserStatsData>({
     queryKey: ['user', 'stats'],
     queryFn: async () => {
-      const res = await fetch(apiUrl('/api/user/stats'), { credentials: 'include' });
+      const res = await apiFetch('/api/user/stats');
       const json = await res.json();
       if (!json.success) throw new Error('Failed to load stats');
       return json.data;

@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useTypingIndicator } from '../hooks/useTypingIndicator';
-import { createAuthenticatedWebSocket } from '../utils/wsClient';
+import { connectChatWebSocketWithGuestFallback } from '../utils/wsClient';
 import { SafetyActionModal } from '../components/SafetyActionModal';
 import { TypingIndicator } from '../components/TypingIndicator';
 import { PageTransition, cn } from '../components/ui';
@@ -154,6 +154,7 @@ export function TextChatPage() {
   const connectAndQueue = useCallback(async () => {
     setWsError(null);
 
+    let preloadedWsToken: string | undefined;
     if (!isAuthenticated || !user?.isAdult) {
       if (!guestAdultChecked && !wantsAutoStart) {
         setWsError('Please confirm you are 18+ before starting.');
@@ -161,11 +162,12 @@ export function TextChatPage() {
       }
       setIsStartingGuest(true);
       try {
-        await startGuestSession({
+        const guestSession = await startGuestSession({
           confirmAdult: true,
           acceptTerms: true,
           language: languageRef.current || 'en',
         });
+        preloadedWsToken = guestSession.wsToken;
       } catch (err) {
         setIsStartingGuest(false);
         setWsError(err instanceof Error ? err.message : 'Unable to start guest session.');
@@ -186,7 +188,16 @@ export function TextChatPage() {
 
     updateChatState('connecting_ws');
     try {
-      const ws = await createAuthenticatedWebSocket();
+      const ws = await connectChatWebSocketWithGuestFallback({
+        preloadedWsToken,
+        canUseGuestFallback: !user?.email || user.username.startsWith('guest_'),
+        createGuestSession: () =>
+          startGuestSession({
+            confirmAdult: true,
+            acceptTerms: true,
+            language: languageRef.current || 'en',
+          }),
+      });
       wsRef.current = ws;
 
       ws.onopen = () => {

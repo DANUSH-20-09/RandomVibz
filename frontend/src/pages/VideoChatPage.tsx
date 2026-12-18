@@ -26,7 +26,7 @@ import {
 import { useAuth } from '../hooks/useAuth';
 import { useWebRTC } from '../hooks/useWebRTC';
 import { useTypingIndicator } from '../hooks/useTypingIndicator';
-import { createAuthenticatedWebSocket } from '../utils/wsClient';
+import { connectChatWebSocketWithGuestFallback } from '../utils/wsClient';
 import { SafetyActionModal } from '../components/SafetyActionModal';
 import { TypingIndicator } from '../components/TypingIndicator';
 import { BrandMark } from '../components/BrandLogo';
@@ -212,6 +212,7 @@ export function VideoChatPage() {
     setWsError(null);
 
     // Ensure 18+ session exists without ever forcing a sign-up page redirect
+    let preloadedWsToken: string | undefined;
     if (!isAuthenticated || !user?.isAdult) {
       if (!guestAdultChecked && !wantsAutoStart) {
         setWsError('Please confirm you are 18+ before starting.');
@@ -219,11 +220,12 @@ export function VideoChatPage() {
       }
       setIsStartingGuest(true);
       try {
-        await startGuestSession({
+        const guestSession = await startGuestSession({
           confirmAdult: true,
           acceptTerms: true,
           language: languageRef.current || 'en',
         });
+        preloadedWsToken = guestSession.wsToken;
       } catch (err) {
         setIsStartingGuest(false);
         setWsError(err instanceof Error ? err.message : 'Unable to start guest session.');
@@ -250,7 +252,16 @@ export function VideoChatPage() {
 
     updateCallState('connecting_ws');
     try {
-      const ws = await createAuthenticatedWebSocket();
+      const ws = await connectChatWebSocketWithGuestFallback({
+        preloadedWsToken,
+        canUseGuestFallback: !user?.email || user.username.startsWith('guest_'),
+        createGuestSession: () =>
+          startGuestSession({
+            confirmAdult: true,
+            acceptTerms: true,
+            language: languageRef.current || 'en',
+          }),
+      });
       wsRef.current = ws;
 
       ws.onopen = () => {

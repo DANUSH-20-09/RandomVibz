@@ -1,4 +1,4 @@
-import { apiUrl } from './api';
+import { apiFetch } from './api';
 
 declare global {
   interface Window {
@@ -96,7 +96,7 @@ export async function openRazorpayModal(params: RazorpayModalParams): Promise<vo
       razorpay_signature?: string;
     }) => {
       try {
-        const res = await fetch(apiUrl('/api/payments/verify'), {
+        const res = await apiFetch('/api/payments/verify', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
