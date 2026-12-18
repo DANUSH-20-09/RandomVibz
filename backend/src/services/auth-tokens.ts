@@ -16,11 +16,14 @@ export function hashRefreshToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-export function generateAccessToken(user: TokenUser): string {
+export function generateAccessToken(
+  user: TokenUser,
+  expiresIn: jwt.SignOptions['expiresIn'] = config.JWT_ACCESS_EXPIRY as jwt.SignOptions['expiresIn']
+): string {
   return jwt.sign(
     { sub: user.id, email: user.email, username: user.username, role: user.role },
     config.JWT_SECRET,
-    { expiresIn: config.JWT_ACCESS_EXPIRY as jwt.SignOptions['expiresIn'] }
+    { expiresIn }
   );
 }
 
@@ -40,9 +43,13 @@ export function buildRefreshToken(userId: string, tokenId: string): string {
   );
 }
 
-export async function issueSessionTokens(user: TokenUser, prisma: PrismaClient) {
+export async function issueSessionTokens(
+  user: TokenUser,
+  prisma: PrismaClient,
+  accessExpiresIn?: jwt.SignOptions['expiresIn']
+) {
   const tokenId = crypto.randomUUID();
-  const accessToken = generateAccessToken(user);
+  const accessToken = generateAccessToken(user, accessExpiresIn);
   const refreshToken = buildRefreshToken(user.id, tokenId);
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 

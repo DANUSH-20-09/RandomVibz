@@ -27,5 +27,13 @@ describe('Cloud Deployment Config: Upstash Redis TLS & Custom Domain Origins', (
     expect(checkOriginAllowed('https://evil.example.com', prodAllowed, 'production')).toBe(false);
     expect(checkOriginAllowed('http://localhost:5174', prodAllowed, 'development')).toBe(true);
     expect(checkOriginAllowed(undefined, prodAllowed, 'production')).toBe(true);
+
+    const vercelAllowed = parseFrontendOrigins('https://randomvibz-seb6.vercel.app');
+    expect(
+      checkOriginAllowed('https://randomvibz-git-feat-ui.vercel.app', vercelAllowed, 'production')
+    ).toBe(true);
+    expect(checkOriginAllowed('https://unrelated-app.vercel.app', vercelAllowed, 'production')).toBe(
+      false
+    );
   });
 });

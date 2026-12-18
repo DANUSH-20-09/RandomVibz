@@ -160,6 +160,8 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
           confirmAdult: true,
           acceptTerms: true,
           language: language || 'en',
+        }).catch(() => {
+          // Allow direct chat room entry even if backend is waking from cold sleep
         });
       }
 
@@ -168,9 +170,11 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
       if (finalInterests.length > 0) params.set('interests', finalInterests.join(','));
 
       navigate(mode === 'video' ? `/chat/video?${params}` : `/chat/text?${params}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start chat right now.');
-      setLaunchingMode(null);
+    } catch {
+      const params = new URLSearchParams({ autostart: '1' });
+      if (language) params.set('lang', language);
+      if (finalInterests.length > 0) params.set('interests', finalInterests.join(','));
+      navigate(mode === 'video' ? `/chat/video?${params}` : `/chat/text?${params}`);
     }
   };
 

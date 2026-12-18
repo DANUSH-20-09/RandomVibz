@@ -15,14 +15,23 @@ declare module 'fastify' {
   }
 }
 
+export function extractAccessToken(request: FastifyRequest): string | undefined {
+  const authHeader = request.headers.authorization;
+  if (authHeader) {
+    const match = authHeader.match(/^Bearer\s+(.+)$/i);
+    if (match?.[1]?.trim()) {
+      return match[1].trim();
+    }
+  }
+  return request.cookies?.accessToken || undefined;
+}
+
 export async function authenticate(
   request: FastifyRequest,
   reply: FastifyReply
 ) {
   try {
-    const token =
-      request.cookies?.accessToken ||
-      request.headers.authorization?.replace('Bearer ', '');
+    const token = extractAccessToken(request);
 
     if (!token) {
       return reply.status(401).send({
@@ -110,9 +119,7 @@ export async function optionalAuth(
   request: FastifyRequest,
   _reply: FastifyReply
 ) {
-  const token =
-    request.cookies?.accessToken ||
-    request.headers.authorization?.replace('Bearer ', '');
+  const token = extractAccessToken(request);
 
   if (!token) return;
 

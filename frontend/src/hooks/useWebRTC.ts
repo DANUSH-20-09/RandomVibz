@@ -5,10 +5,13 @@ import { apiFetch } from '../utils/api';
 const DEFAULT_STUN_SERVERS: string[] = [
   'stun:stun.l.google.com:19302',
   'stun:stun1.l.google.com:19302',
-  'stun:stun2.l.google.com:19302',
 ];
 
+const ICE_STALL_RESTART_MS = 4500;
+const CONNECTION_TIMEOUT_MS = 12000;
+
 export interface TurnEnvConfig {
+  turnUrls?: string;
   turnUrl?: string;
   turnUsername?: string;
   turnCredential?: string;
@@ -21,11 +24,16 @@ interface BufferedSignal {
 
 /**
  * Builds fallback ICE servers combining Google free STUN servers and optional
- * client-configured TURN credentials from VITE_TURN_* environment variables.
+ * client-configured TURN credentials from VITE_TURN_URLS / VITE_TURN_* env vars.
  */
 export function buildFallbackIceServers(envConfig?: TurnEnvConfig): RTCIceServer[] {
   const servers: RTCIceServer[] = [{ urls: DEFAULT_STUN_SERVERS }];
-  const turnUrl = (envConfig?.turnUrl ?? (import.meta.env.VITE_TURN_URL as string | undefined))?.trim();
+  const rawTurnUrls = (
+    envConfig?.turnUrls ??
+    envConfig?.turnUrl ??
+    (import.meta.env.VITE_TURN_URLS as string | undefined) ??
+    (import.meta.env.VITE_TURN_URL as string | undefined)
+  )?.trim();
   const username = (
     envConfig?.turnUsername ?? (import.meta.env.VITE_TURN_USERNAME as string | undefined)
   )?.trim();
@@ -33,12 +41,18 @@ export function buildFallbackIceServers(envConfig?: TurnEnvConfig): RTCIceServer
     envConfig?.turnCredential ?? (import.meta.env.VITE_TURN_CREDENTIAL as string | undefined)
   )?.trim();
 
-  if (turnUrl) {
-    servers.push({
-      urls: turnUrl,
-      ...(username ? { username } : {}),
-      ...(credential ? { credential } : {}),
-    });
+  if (rawTurnUrls) {
+    const parsedUrls = rawTurnUrls
+      .split(',')
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (parsedUrls.length > 0) {
+      servers.push({
+        urls: parsedUrls.length === 1 ? parsedUrls[0] : parsedUrls,
+        ...(username ? { username } : {}),
+        ...(credential ? { credential } : {}),
+      });
+    }
   }
   return servers;
 }
@@ -61,19 +75,67 @@ export function formatMediaPermissionError(err: unknown): string {
   return 'Unable to access your camera or microphone. Check device permissions and tap Retry.';
 }
 
+/**
+ * Orders H.264 and VP8 codecs first when supported by RTCRtpTransceiver so iOS Safari
+ * negotiates smoothly with desktop/Android without breaking default fallback codecs.
+ */
+function preferCompatibleVideoCodecs(pc: RTCPeerConnection) {
+  try {
+    if (typeof RTCRtpSender === 'undefined' || typeof RTCRtpSender.getCapabilities !== 'function') {
+      return;
+    }
+    const videoCaps = RTCRtpSender.getCapabilities('video');
+    if (!videoCaps?.codecs?.length) return;
+
+    const h264: typeof videoCaps.codecs = [];
+    const vp8: typeof videoCaps.codecs = [];
+    const rest: typeof videoCaps.codecs = [];
+
+    for (const codec of videoCaps.codecs) {
+      const mime = codec.mimeType.toLowerCase();
+      if (mime === 'video/h264') {
+        h264.push(codec);
+      } else if (mime === 'video/vp8') {
+        vp8.push(codec);
+      } else {
+        rest.push(codec);
+      }
+    }
+
+    const ordered = [...h264, ...vp8, ...rest];
+    for (const transceiver of pc.getTransceivers()) {
+      if (
+        (transceiver.sender?.track?.kind === 'video' || transceiver.receiver?.track?.kind === 'video') &&
+        typeof transceiver.setCodecPreferences === 'function'
+      ) {
+        transceiver.setCodecPreferences(ordered);
+      }
+    }
+  } catch {
+    // Keep default SDP codec negotiation intact on browsers without setCodecPreferences support
+  }
+}
+
 export interface UseWebRTCOptions {
   onConnectionConnected?: () => void;
   onConnectionReconnecting?: () => void;
+  onConnectionTimedOut?: () => void;
   shouldAttemptReconnect?: () => boolean;
 }
 
 export function useWebRTC(options: UseWebRTCOptions = {}) {
-  const { onConnectionConnected, onConnectionReconnecting, shouldAttemptReconnect } = options;
+  const {
+    onConnectionConnected,
+    onConnectionReconnecting,
+    onConnectionTimedOut,
+    shouldAttemptReconnect,
+  } = options;
 
   const [isMicOn, setIsMicOn] = useState(true);
   const [isCamOn, setIsCamOn] = useState(true);
   const [mediaReady, setMediaReady] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [connectionTimedOut, setConnectionTimedOut] = useState(false);
 
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
@@ -85,12 +147,27 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const isInitiatorRef = useRef<boolean>(false);
   const activeSessionIdRef = useRef<string | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const applyingRemoteDescRef = useRef<boolean>(false);
   const pendingSignalsRef = useRef<BufferedSignal[]>([]);
   const cachedIceServersRef = useRef<RTCIceServer[] | null>(null);
   const iceFetchPromiseRef = useRef<Promise<RTCIceServer[]> | null>(null);
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const iceStallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const connectionTimeoutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearRecoveryTimers = useCallback(() => {
+    if (iceStallTimerRef.current) {
+      clearTimeout(iceStallTimerRef.current);
+      iceStallTimerRef.current = null;
+    }
+    if (connectionTimeoutTimerRef.current) {
+      clearTimeout(connectionTimeoutTimerRef.current);
+      connectionTimeoutTimerRef.current = null;
+    }
+  }, []);
 
   const refreshDevices = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -149,6 +226,9 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
 
         localStreamRef.current = stream;
         if (localVideoRef.current) {
+          localVideoRef.current.muted = true;
+          localVideoRef.current.playsInline = true;
+          localVideoRef.current.autoplay = true;
           localVideoRef.current.srcObject = stream;
           void localVideoRef.current.play().catch(() => {});
         }
@@ -187,10 +267,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
   );
 
   const cleanupPeerConnection = useCallback(() => {
-    if (reconnectTimerRef.current) {
-      clearTimeout(reconnectTimerRef.current);
-      reconnectTimerRef.current = null;
-    }
+    clearRecoveryTimers();
     if (pcRef.current) {
       pcRef.current.onicecandidate = null;
       pcRef.current.ontrack = null;
@@ -199,14 +276,18 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       pcRef.current.close();
       pcRef.current = null;
     }
+    wsRef.current = null;
+    isInitiatorRef.current = false;
     activeSessionIdRef.current = null;
     remoteStreamRef.current = null;
+    applyingRemoteDescRef.current = false;
     pendingIceRef.current = [];
     pendingSignalsRef.current = [];
+    setConnectionTimedOut(false);
     if (remoteVideoRef.current) {
       remoteVideoRef.current.srcObject = null;
     }
-  }, []);
+  }, [clearRecoveryTimers]);
 
   const fetchIceServers = useCallback(async (): Promise<RTCIceServer[]> => {
     if (cachedIceServersRef.current) {
@@ -219,19 +300,33 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     const fallbackServers = buildFallbackIceServers();
     const requestPromise = (async () => {
       try {
-        const res = await apiFetch('/api/webrtc/turn', {
+        const res = await apiFetch('/api/ice-servers', {
           signal: AbortSignal.timeout(1500),
         });
         const data = await res.json();
+        if (data?.success && Array.isArray(data?.data?.iceServers) && data.data.iceServers.length > 0) {
+          const serverList = data.data.iceServers as RTCIceServer[];
+          const hasTurn = serverList.some((srv) => {
+            const list = Array.isArray(srv.urls) ? srv.urls : [srv.urls];
+            return list.some((u) => u.startsWith('turn:') || u.startsWith('turns:'));
+          });
+          const resolved =
+            hasTurn || fallbackServers.length === 1
+              ? serverList
+              : [...serverList, ...fallbackServers.slice(1)];
+          cachedIceServersRef.current = resolved;
+          return resolved;
+        }
         if (data?.success && data?.data?.urls) {
           const backendServer: RTCIceServer = {
             urls: data.data.urls,
             ...(data.data.username ? { username: data.data.username } : {}),
             ...(data.data.credential ? { credential: data.data.credential } : {}),
           };
-          const hasTurnUrl = Array.isArray(data.data.urls)
-            ? data.data.urls.some((u: string) => u.startsWith('turn:') || u.startsWith('turns:'))
-            : String(data.data.urls).startsWith('turn:') || String(data.data.urls).startsWith('turns:');
+          const urlList = Array.isArray(data.data.urls)
+            ? (data.data.urls as string[])
+            : [String(data.data.urls)];
+          const hasTurnUrl = urlList.some((u) => u.startsWith('turn:') || u.startsWith('turns:'));
           const resolved =
             hasTurnUrl || fallbackServers.length === 1
               ? [backendServer]
@@ -240,7 +335,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
           return resolved;
         }
       } catch {
-        // Fallback immediately to Google STUN + optional VITE_TURN_* if endpoint timed out
+        // Fallback immediately to Google STUN + optional VITE_TURN_URLS if endpoint timed out
       } finally {
         iceFetchPromiseRef.current = null;
       }
@@ -251,10 +346,90 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     return requestPromise;
   }, []);
 
-  // Pre-warm ICE/TURN credentials on mount so MATCH_FOUND creates RTCPeerConnection in <5ms
+  // Pre-warm ICE/TURN credentials on mount so MATCH_FOUND creates RTCPeerConnection immediately
   useEffect(() => {
     void fetchIceServers();
   }, [fetchIceServers]);
+
+  const sendIceRestartOfferIfInitiator = useCallback(
+    async (pc: RTCPeerConnection, activeSessionId: string) => {
+      try {
+        pc.restartIce();
+        if (isInitiatorRef.current && pc.signalingState === 'stable') {
+          const restartOffer = await pc.createOffer({ iceRestart: true });
+          await pc.setLocalDescription(restartOffer);
+          const ws = wsRef.current;
+          if (ws?.readyState === WebSocket.OPEN && activeSessionIdRef.current === activeSessionId) {
+            ws.send(
+              JSON.stringify({
+                type: 'VIDEO_SIGNAL',
+                sessionId: activeSessionId,
+                signal: { type: 'offer', payload: restartOffer },
+              })
+            );
+          }
+        }
+      } catch {
+        // Ignore if peer connection closed or renegotiation is in progress
+      }
+    },
+    []
+  );
+
+  const scheduleRecoveryTimers = useCallback(
+    (pc: RTCPeerConnection, activeSessionId: string) => {
+      clearRecoveryTimers();
+
+      iceStallTimerRef.current = setTimeout(() => {
+        if (pcRef.current !== pc || activeSessionIdRef.current !== activeSessionId) return;
+        const ice = pc.iceConnectionState;
+        const conn = pc.connectionState;
+        if (ice !== 'connected' && ice !== 'completed' && conn !== 'connected') {
+          console.debug('[RandomVibz WebRTC] ICE stalled, restarting ICE', {
+            sessionId: activeSessionId,
+            iceConnectionState: ice,
+            connectionState: conn,
+          });
+          if (!shouldAttemptReconnect || shouldAttemptReconnect()) {
+            onConnectionReconnecting?.();
+          }
+          void sendIceRestartOfferIfInitiator(pc, activeSessionId);
+        }
+      }, ICE_STALL_RESTART_MS);
+
+      connectionTimeoutTimerRef.current = setTimeout(() => {
+        if (pcRef.current !== pc || activeSessionIdRef.current !== activeSessionId) return;
+        const ice = pc.iceConnectionState;
+        const conn = pc.connectionState;
+        if (ice !== 'connected' && ice !== 'completed' && conn !== 'connected') {
+          console.debug('[RandomVibz WebRTC] Connection timed out after 12s', {
+            sessionId: activeSessionId,
+            iceConnectionState: ice,
+            connectionState: conn,
+          });
+          setConnectionTimedOut(true);
+          onConnectionTimedOut?.();
+        }
+      }, CONNECTION_TIMEOUT_MS);
+    },
+    [clearRecoveryTimers, onConnectionReconnecting, onConnectionTimedOut, sendIceRestartOfferIfInitiator, shouldAttemptReconnect]
+  );
+
+  const markMediaConnected = useCallback(() => {
+    clearRecoveryTimers();
+    setConnectionTimedOut(false);
+    onConnectionConnected?.();
+    if (remoteVideoRef.current && remoteVideoRef.current.paused) {
+      void remoteVideoRef.current.play().catch(() => {});
+    }
+  }, [clearRecoveryTimers, onConnectionConnected]);
+
+  const flushPendingIce = useCallback(async (pc: RTCPeerConnection) => {
+    const queued = pendingIceRef.current.splice(0);
+    for (const ice of queued) {
+      await pc.addIceCandidate(new RTCIceCandidate(ice)).catch(() => {});
+    }
+  }, []);
 
   const applySignalToPeer = useCallback(
     async (
@@ -264,12 +439,15 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       ws: WebSocket | null
     ) => {
       if (signal.type === 'offer') {
-        await pc.setRemoteDescription(
-          new RTCSessionDescription(signal.payload as RtcSessionDescriptionPayload)
-        );
-        for (const ice of pendingIceRef.current.splice(0)) {
-          await pc.addIceCandidate(new RTCIceCandidate(ice)).catch(() => {});
+        applyingRemoteDescRef.current = true;
+        try {
+          await pc.setRemoteDescription(
+            new RTCSessionDescription(signal.payload as RtcSessionDescriptionPayload)
+          );
+        } finally {
+          applyingRemoteDescRef.current = false;
         }
+        await flushPendingIce(pc);
 
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
@@ -283,40 +461,52 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
           );
         }
       } else if (signal.type === 'answer') {
-        await pc.setRemoteDescription(
-          new RTCSessionDescription(signal.payload as RtcSessionDescriptionPayload)
-        );
-        for (const ice of pendingIceRef.current.splice(0)) {
-          await pc.addIceCandidate(new RTCIceCandidate(ice)).catch(() => {});
+        applyingRemoteDescRef.current = true;
+        try {
+          await pc.setRemoteDescription(
+            new RTCSessionDescription(signal.payload as RtcSessionDescriptionPayload)
+          );
+        } finally {
+          applyingRemoteDescRef.current = false;
         }
+        await flushPendingIce(pc);
       } else if (signal.type === 'ice-candidate' && signal.payload) {
         const candidate = signal.payload as RtcIceCandidatePayload;
-        if (pc.remoteDescription) {
+        if (pc.remoteDescription && !applyingRemoteDescRef.current) {
           await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
         } else {
           pendingIceRef.current.push(candidate as RTCIceCandidateInit);
         }
       }
     },
-    []
+    [flushPendingIce]
   );
 
   const setupPeerConnection = useCallback(
     async (activeSessionId: string, isInitiator: boolean, ws: WebSocket | null) => {
       cleanupPeerConnection();
       activeSessionIdRef.current = activeSessionId;
+      wsRef.current = ws;
+      isInitiatorRef.current = isInitiator;
+      setConnectionTimedOut(false);
 
       const iceServers = cachedIceServersRef.current ?? (await fetchIceServers());
       if (activeSessionIdRef.current !== activeSessionId) return;
 
       const pc = new RTCPeerConnection({
         iceServers,
-        iceCandidatePoolSize: 6,
+        iceCandidatePoolSize: 10,
         bundlePolicy: 'max-bundle',
         rtcpMuxPolicy: 'require',
       });
 
-      let stream = localStreamRef.current;
+      // Reuse already-captured live MediaStream immediately (never re-call getUserMedia on match)
+      let stream =
+        localStreamRef.current &&
+        localStreamRef.current.getTracks().some((t) => t.readyState === 'live')
+          ? localStreamRef.current
+          : null;
+
       if (!stream) {
         stream = await requestMedia(selectedVideoId || undefined, selectedAudioId || undefined);
       }
@@ -329,10 +519,15 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
         stream.getTracks().forEach((track) => {
           pc.addTrack(track, stream!);
         });
+      } else {
+        // Allow receive-only playback if the caller's camera/mic is temporarily unavailable
+        pc.addTransceiver('video', { direction: 'recvonly' });
+        pc.addTransceiver('audio', { direction: 'recvonly' });
       }
 
-      // Attach listeners & expose pcRef only after local tracks are added so buffered offers
-      // reply with full bidirectional audio/video m-lines on both desktop and iOS Safari
+      preferCompatibleVideoCodecs(pc);
+
+      // Expose pcRef only after transceivers/tracks are ready so buffered offers reply cleanly
       pcRef.current = pc;
 
       pc.ontrack = (event) => {
@@ -344,15 +539,18 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
 
         const remoteEl = remoteVideoRef.current;
         if (remoteEl) {
+          remoteEl.playsInline = true;
+          remoteEl.autoplay = true;
           if (remoteEl.srcObject !== incomingStream) {
             remoteEl.srcObject = incomingStream;
           }
           void remoteEl.play().catch(() => {
-            // iOS WebKit autoplay fallback handled when media state transitions
+            // iOS WebKit autoplay retry fires cleanly when media state transitions
           });
         }
       };
 
+      // Instant Trickle ICE — never wait for iceGatheringState === 'complete'
       pc.onicecandidate = (event) => {
         if (event.candidate && ws?.readyState === WebSocket.OPEN) {
           ws.send(
@@ -368,57 +566,50 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
         }
       };
 
-      const markConnected = () => {
-        onConnectionConnected?.();
-        if (reconnectTimerRef.current) {
-          clearTimeout(reconnectTimerRef.current);
-          reconnectTimerRef.current = null;
-        }
-        if (remoteVideoRef.current && remoteVideoRef.current.paused) {
-          void remoteVideoRef.current.play().catch(() => {});
-        }
-      };
+      pc.onconnectionstatechange = () => {
+        const state = pc.connectionState;
+        console.debug('[RandomVibz WebRTC] connectionState', {
+          sessionId: activeSessionId,
+          connectionState: state,
+          iceConnectionState: pc.iceConnectionState,
+        });
 
-      const triggerReconnect = (doRestart: boolean) => {
-        if (!shouldAttemptReconnect || shouldAttemptReconnect()) {
-          onConnectionReconnecting?.();
-          if (doRestart) {
-            try {
-              pcRef.current?.restartIce();
-            } catch {
-              // Ignore if peer closed during restart
-            }
+        if (state === 'connected') {
+          markMediaConnected();
+        } else if (state === 'disconnected' || state === 'failed') {
+          if (!shouldAttemptReconnect || shouldAttemptReconnect()) {
+            onConnectionReconnecting?.();
+          }
+          if (state === 'failed') {
+            void sendIceRestartOfferIfInitiator(pc, activeSessionId);
+          } else {
+            scheduleRecoveryTimers(pc, activeSessionId);
           }
         }
       };
 
-      pc.onconnectionstatechange = () => {
-        const state = pc.connectionState;
-        if (state === 'connected') {
-          markConnected();
-        } else if (state === 'disconnected') {
-          triggerReconnect(false);
-          reconnectTimerRef.current = setTimeout(() => {
-            if (pcRef.current && pcRef.current.connectionState === 'disconnected') {
-              triggerReconnect(true);
-            }
-          }, 2500);
-        } else if (state === 'failed') {
-          triggerReconnect(true);
-        }
-      };
-
-      // Crucial for iOS Safari WebKit where iceConnectionState updates earlier than connectionState
+      // Crucial for iOS Safari WebKit where iceConnectionState transitions earlier than connectionState
       pc.oniceconnectionstatechange = () => {
         const iceState = pc.iceConnectionState;
+        console.debug('[RandomVibz WebRTC] iceConnectionState', {
+          sessionId: activeSessionId,
+          iceConnectionState: iceState,
+          connectionState: pc.connectionState,
+        });
+
         if (iceState === 'connected' || iceState === 'completed') {
-          markConnected();
+          markMediaConnected();
         } else if (iceState === 'failed') {
-          triggerReconnect(true);
+          if (!shouldAttemptReconnect || shouldAttemptReconnect()) {
+            onConnectionReconnecting?.();
+          }
+          void sendIceRestartOfferIfInitiator(pc, activeSessionId);
         }
       };
 
-      // Replay any early offer/ICE candidates received while waiting on ICE servers or camera
+      scheduleRecoveryTimers(pc, activeSessionId);
+
+      // Replay any early offer/ICE candidates received while ICE servers were resolving
       const bufferedForSession = pendingSignalsRef.current.filter(
         (item) => item.sessionId === activeSessionId
       );
@@ -448,14 +639,26 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       applySignalToPeer,
       cleanupPeerConnection,
       fetchIceServers,
-      onConnectionConnected,
+      markMediaConnected,
       onConnectionReconnecting,
       requestMedia,
+      scheduleRecoveryTimers,
       selectedAudioId,
       selectedVideoId,
+      sendIceRestartOfferIfInitiator,
       shouldAttemptReconnect,
     ]
   );
+
+  const retryPeerConnection = useCallback(() => {
+    const pc = pcRef.current;
+    const session = activeSessionIdRef.current;
+    if (!pc || !session) return;
+    setConnectionTimedOut(false);
+    onConnectionReconnecting?.();
+    scheduleRecoveryTimers(pc, session);
+    void sendIceRestartOfferIfInitiator(pc, session);
+  }, [onConnectionReconnecting, scheduleRecoveryTimers, sendIceRestartOfferIfInitiator]);
 
   const handleVideoSignal = useCallback(
     async (
@@ -533,6 +736,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     isCamOn,
     mediaReady,
     mediaError,
+    connectionTimedOut,
     videoDevices,
     audioDevices,
     selectedVideoId,
@@ -542,6 +746,8 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     stopMediaTracks,
     cleanupPeerConnection,
     setupPeerConnection,
+    retryPeerConnection,
+    markMediaConnected,
     handleVideoSignal,
     toggleMic,
     toggleCam,

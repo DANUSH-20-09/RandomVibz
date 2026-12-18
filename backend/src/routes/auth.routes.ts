@@ -16,7 +16,7 @@ import {
 } from '@randomvibz/shared';
 import { UserStatus } from '@prisma/client';
 import { config, isGoogleOAuthConfigured } from '../config.js';
-import { authenticate, requireAdult } from '../middleware/auth.js';
+import { authenticate, extractAccessToken, optionalAuth } from '../middleware/auth.js';
 import { googleOAuthService } from '../services/google-oauth.js';
 import {
   issueSessionTokens,
@@ -34,19 +34,6 @@ import { hashPassword, verifyPassword } from '../services/password.js';
 import { logger } from '../utils/logger.js';
 
 export async function registerAuthRoutes(app: FastifyInstance) {
-  const readIncomingAccessToken = (request: {
-    cookies?: { accessToken?: string };
-    headers: { authorization?: string };
-  }): string | undefined => {
-    const cookieToken = request.cookies?.accessToken;
-    if (cookieToken) return cookieToken;
-    const authHeader = request.headers.authorization;
-    if (authHeader?.toLowerCase().startsWith('bearer ')) {
-      return authHeader.slice(7).trim() || undefined;
-    }
-    return undefined;
-  };
-
   // Public Google OAuth client configuration (never exposes secret)
   app.get('/api/auth/config', async () => ({
     success: true,
@@ -57,15 +44,15 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     },
   }));
 
-  // Instant 18+ Guest Session (no mandatory signup required to start Video/Text chat)
+  // Instant 18+ Guest Session (no mandatory signup or cookies required for Video/Text chat)
   app.post<{ Body: GuestAuthInput }>(
     '/api/auth/guest',
     { schema: { body: GuestAuthSchema } },
     async (request, reply) => {
       const { language, country, displayName } = request.body;
 
-      // Reuse existing authenticated user session cleanly if cookie or Bearer token is already valid
-      const existingToken = readIncomingAccessToken(request);
+      // Verify Bearer header first, then fall back to cookies only when present
+      const existingToken = extractAccessToken(request);
       let user = null;
       if (existingToken) {
         try {
@@ -108,7 +95,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         });
       }
 
-      const tokens = await issueSessionTokens(user, app.prisma);
+      const tokens = await issueSessionTokens(user, app.prisma, '24h');
       setAuthCookies(reply, tokens);
       const wsToken = generateWsTicket(user);
       const membershipStatus = await getMembershipStatusForUser(app.prisma, user.id);
@@ -139,7 +126,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           wsToken,
           tokens: {
             accessToken: tokens.accessToken,
-            expiresIn: config.JWT_ACCESS_EXPIRY,
+            refreshToken: tokens.refreshToken,
+            expiresIn: '24h',
           },
         },
       };
@@ -273,9 +261,9 @@ export async function registerAuthRoutes(app: FastifyInstance) {
 
       const passwordHash = await hashPassword(password);
 
-      // Upgrade active guest session in-place if cookie or Bearer token exists cleanly
+      // Upgrade active guest session in-place if Bearer token or cookie exists cleanly
       let user = null;
-      const existingToken = readIncomingAccessToken(request);
+      const existingToken = extractAccessToken(request);
       if (existingToken) {
         try {
           const decoded = jwt.verify(existingToken, config.JWT_SECRET) as { sub: string };
@@ -526,9 +514,10 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     }
   );
 
-  // Rotate refresh token cleanly inside DB transaction
+  // Rotate refresh token cleanly inside DB transaction (cookies or JSON body for iOS Safari ITP)
   app.post('/api/auth/refresh', async (request, reply) => {
-    const refreshToken = request.cookies?.refreshToken;
+    const bodyToken = (request.body as { refreshToken?: string } | undefined)?.refreshToken;
+    const refreshToken = bodyToken || request.cookies?.refreshToken;
 
     if (!refreshToken) {
       return reply.status(401).send({
@@ -601,16 +590,46 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     }
   });
 
-  // Short-lived WebSocket connection ticket for browsers/mobile clients
-  app.get('/api/auth/ws-token', { preHandler: requireAdult }, async (request) => {
-    const u = request.user!;
-    const ticket = generateWsTicket({
-      id: u.sub,
-      email: u.email,
-      username: u.username,
-      role: u.role,
+  // Short-lived WebSocket connection ticket; automatically mints a guest ticket if unauthenticated
+  app.get('/api/auth/ws-token', { preHandler: optionalAuth }, async (request) => {
+    if (request.user) {
+      const existing = await app.prisma.user.findUnique({
+        where: { id: request.user.sub },
+        select: { id: true, email: true, username: true, role: true, isActive: true, isSuspended: true },
+      });
+      if (existing && existing.isActive && !existing.isSuspended) {
+        return {
+          success: true,
+          data: { token: generateWsTicket(existing), expiresInSeconds: 60 },
+        };
+      }
+    }
+
+    const guestCode = crypto.randomBytes(4).toString('hex');
+    const guestUser = await app.prisma.user.create({
+      data: {
+        email: `guest_${guestCode}@guest.randomvibz.local`,
+        username: `guest_${guestCode}`,
+        displayName: 'Stranger',
+        isAdult: true,
+        onboardingCompleted: true,
+        termsAcceptedAt: new Date(),
+        language: 'en',
+        status: UserStatus.ONLINE,
+      },
+      select: { id: true, email: true, username: true, role: true },
     });
-    return { success: true, data: { token: ticket, expiresInSeconds: 60 } };
+
+    const guestAccessToken = generateAccessToken(guestUser, '24h');
+    const ticket = generateWsTicket(guestUser);
+    return {
+      success: true,
+      data: {
+        token: ticket,
+        guestToken: guestAccessToken,
+        expiresInSeconds: 60,
+      },
+    };
   });
 
   // Logout current session

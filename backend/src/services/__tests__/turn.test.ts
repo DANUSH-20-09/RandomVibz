@@ -75,6 +75,17 @@ describe('TurnCredentialService', () => {
       expect(creds.username).toBe('openrelay_user_123');
       expect(creds.credential).toBe('openrelay_pass_456');
       expect(creds.urls).toContain('turns:relay.metered.ca:443?transport=tcp');
+
+      const iceServers = FreshTurn.toIceServers(creds);
+      expect(iceServers).toHaveLength(2);
+      expect(iceServers[0]).toEqual({
+        urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'],
+      });
+      expect(iceServers[1]).toEqual({
+        urls: ['turn:relay.metered.ca:80', 'turns:relay.metered.ca:443?transport=tcp'],
+        username: 'openrelay_user_123',
+        credential: 'openrelay_pass_456',
+      });
     });
   });
 });

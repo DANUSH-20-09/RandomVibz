@@ -20,20 +20,20 @@ export function getStoredAccessToken(): string | null {
   if (memoryAccessToken) return memoryAccessToken;
   if (typeof window === 'undefined') return null;
   try {
-    const fromSession = window.sessionStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
-    if (fromSession) {
-      memoryAccessToken = fromSession;
-      return fromSession;
-    }
     const fromLocal = window.localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
     if (fromLocal) {
       memoryAccessToken = fromLocal;
       return fromLocal;
     }
+    const fromSession = window.sessionStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
+    if (fromSession) {
+      memoryAccessToken = fromSession;
+      return fromSession;
+    }
   } catch {
-    // Ignore Safari storage restrictions
+    // Ignore Safari storage restrictions; keep memoryAccessToken fallback active
   }
-  return null;
+  return memoryAccessToken;
 }
 
 export function setStoredAccessToken(token: string | null | undefined): void {
@@ -41,14 +41,14 @@ export function setStoredAccessToken(token: string | null | undefined): void {
   if (typeof window === 'undefined') return;
   try {
     if (token) {
-      window.sessionStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token);
       window.localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token);
+      window.sessionStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token);
     } else {
-      window.sessionStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
       window.localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+      window.sessionStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
     }
   } catch {
-    // Ignore Safari storage restrictions
+    // Ignore Safari storage restrictions; memoryAccessToken still serves active session
   }
 }
 

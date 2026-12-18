@@ -137,6 +137,40 @@ export function checkOriginAllowed(
   const normalized = origin.trim().replace(/\/+$/, '');
   if (allowedOrigins.includes(normalized)) return true;
 
+  // Allow apex / www / subdomains when configured under randomvibz.*, plus RandomVibz Vercel preview URLs
+  // when a *.vercel.app deployment URL is present in FRONTEND_URL.
+  try {
+    const reqUrl = new URL(normalized);
+    if (reqUrl.protocol === 'https:') {
+      const configuredHosts = allowedOrigins
+        .map((item) => {
+          try {
+            return new URL(item).hostname.toLowerCase();
+          } catch {
+            return '';
+          }
+        })
+        .filter(Boolean);
+
+      const reqHost = reqUrl.hostname.toLowerCase();
+      if (
+        configuredHosts.some((h) => h === 'randomvibz.com' || h.endsWith('.randomvibz.com')) &&
+        (reqHost === 'randomvibz.com' || reqHost.endsWith('.randomvibz.com'))
+      ) {
+        return true;
+      }
+
+      if (
+        configuredHosts.some((h) => h.endsWith('.vercel.app')) &&
+        /^randomvibz(?:-[a-z0-9-]+)?\.vercel\.app$/i.test(reqHost)
+      ) {
+        return true;
+      }
+    }
+  } catch {
+    // Fall through cleanly on malformed Origin headers
+  }
+
   if (
     nodeEnv !== 'production' &&
     /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalized)

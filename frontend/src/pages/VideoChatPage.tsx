@@ -27,6 +27,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useWebRTC } from '../hooks/useWebRTC';
 import { useTypingIndicator } from '../hooks/useTypingIndicator';
 import { connectChatWebSocketWithGuestFallback } from '../utils/wsClient';
+import { setStoredAccessToken } from '../utils/api';
 import { SafetyActionModal } from '../components/SafetyActionModal';
 import { TypingIndicator } from '../components/TypingIndicator';
 import { BrandMark } from '../components/BrandLogo';
@@ -122,6 +123,7 @@ export function VideoChatPage() {
     isCamOn,
     mediaReady,
     mediaError,
+    connectionTimedOut,
     videoDevices,
     audioDevices,
     selectedVideoId,
@@ -131,6 +133,8 @@ export function VideoChatPage() {
     stopMediaTracks,
     cleanupPeerConnection,
     setupPeerConnection,
+    retryPeerConnection,
+    markMediaConnected,
     handleVideoSignal,
     toggleMic,
     toggleCam,
@@ -280,6 +284,9 @@ export function VideoChatPage() {
                 socketUserIdRef.current = msg.selfUserId;
                 setSocketUserId(msg.selfUserId);
               }
+              if (msg.guestToken) {
+                setStoredAccessToken(msg.guestToken);
+              }
               break;
 
             case 'QUEUE_JOINED':
@@ -363,6 +370,14 @@ export function VideoChatPage() {
             }
 
             case 'ERROR': {
+              if (msg.code === 'UNAUTHORIZED' || /authentication required/i.test(msg.message)) {
+                void startGuestSession({
+                  confirmAdult: true,
+                  acceptTerms: true,
+                  language: languageRef.current || 'en',
+                }).catch(() => {});
+                break;
+              }
               setWsError(msg.message);
               if (msg.code === 'SESSION_REPLACED') {
                 cleanupPeerConnection();
@@ -392,7 +407,12 @@ export function VideoChatPage() {
         }
       };
     } catch (err) {
-      setWsError(err instanceof Error ? err.message : 'Unable to establish WebSocket connection.');
+      const rawMessage = err instanceof Error ? err.message : '';
+      setWsError(
+        /authentication required/i.test(rawMessage)
+          ? 'Could not reach the real-time server cleanly. Tap Start to retry.'
+          : rawMessage || 'Unable to establish WebSocket connection.'
+      );
       updateCallState('idle');
     }
   }, [
@@ -584,11 +604,15 @@ export function VideoChatPage() {
           ? `Searching for ${LANGUAGE_OPTIONS.find((l) => l.code === language)?.label || language} speakers...`
           : 'Searching for a random partner...';
       case 'connecting_peer':
-        return 'Partner found — establishing live WebRTC video...';
+        return connectionTimedOut
+          ? 'Video connection timed out — tap Retry or Next'
+          : 'Partner found — establishing live WebRTC video...';
       case 'connected':
         return `Connected with ${partner?.displayName || partner?.username || 'Stranger'}`;
       case 'reconnecting':
-        return 'Connection interrupted — attempting to reconnect...';
+        return connectionTimedOut
+          ? 'Unable to reach stranger directly — tap Retry or Next'
+          : 'Connection interrupted — attempting to reconnect...';
       case 'partner_disconnected':
         return 'Stranger has disconnected. Press Start / Next (Esc) for someone new.';
       default:
@@ -616,7 +640,11 @@ export function VideoChatPage() {
               ref={remoteVideoRef}
               autoPlay
               playsInline
+              onLoadedMetadata={() => {
+                void remoteVideoRef.current?.play().catch(() => {});
+              }}
               onPlaying={() => {
+                markMediaConnected();
                 if (callStateRef.current === 'connecting_peer' || callStateRef.current === 'reconnecting') {
                   updateCallState('connected');
                 }
@@ -630,7 +658,32 @@ export function VideoChatPage() {
             {/* Remote Waiting / Searching / Idle Frosted Overlay (transparent over frosted-portal) */}
             {callState !== 'connected' && (
               <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-ink">
-                {callState === 'queued' || callState === 'connecting_ws' || callState === 'connecting_peer' ? (
+                {(callState === 'connecting_peer' || callState === 'reconnecting') && connectionTimedOut ? (
+                  <div className="space-y-3 max-w-xs px-5 py-4 rounded-2xl bg-white/85 dark:bg-slate-900/90 backdrop-blur-md border border-white/90 dark:border-white/15 shadow-glass-sm">
+                    <p className="text-sm font-bold text-ink">Video is taking longer than expected</p>
+                    <p className="text-xs text-ink-secondary">
+                      Cellular or strict firewall NATs can delay P2P video. Retry ICE or skip to a new partner.
+                    </p>
+                    <div className="flex items-center justify-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={retryPeerConnection}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent-500 hover:bg-accent-600 text-white text-xs font-semibold shadow-accent-soft transition-all"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Retry Video
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleNext}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/90 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 text-ink border border-white/90 dark:border-white/15 text-xs font-semibold shadow-glass-sm transition-all"
+                      >
+                        <SkipForward className="w-3.5 h-3.5" />
+                        Next Partner
+                      </button>
+                    </div>
+                  </div>
+                ) : callState === 'queued' || callState === 'connecting_ws' || callState === 'connecting_peer' ? (
                   <div className="flex flex-col items-center gap-3">
                     <div className="relative w-14 h-14 rounded-full bg-white/85 dark:bg-slate-800/85 border border-white dark:border-white/15 shadow-glass flex items-center justify-center">
                       <Radio className="w-7 h-7 text-accent-500 dark:text-accent-400 animate-pulse" />

@@ -68,9 +68,20 @@ export async function registerRoutes(app: FastifyInstance) {
     return { success: true, data: { textSession, videoSession } };
   });
 
-  // WebRTC TURN / STUN Credentials (open for both anonymous talkers and signed-in accounts)
-  app.get('/api/webrtc/turn', { preHandler: optionalAuth }, async (request) => {
+  const iceServersHandler = async (request: { user?: { sub?: string } }) => {
     const credentials = TurnCredentialService.generateCredentials(request.user?.sub || 'anon-caller');
-    return { success: true, data: credentials };
-  });
+    return {
+      success: true,
+      data: {
+        ...credentials,
+        iceServers: TurnCredentialService.toIceServers(credentials),
+      },
+    };
+  };
+
+  // Public ICE / STUN / TURN Servers for fast WebRTC negotiation (keeps TURN credentials out of client bundles)
+  app.get('/api/ice-servers', { preHandler: optionalAuth }, iceServersHandler);
+
+  // Legacy WebRTC TURN / STUN Credentials alias
+  app.get('/api/webrtc/turn', { preHandler: optionalAuth }, iceServersHandler);
 }

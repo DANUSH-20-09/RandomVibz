@@ -16,6 +16,7 @@ import { config, isOriginAllowed } from '../config.js';
 import { MatchingService } from '../services/matching.js';
 import { PubSubService, PUBSUB_CHANNELS } from '../services/pubsub.js';
 import { evaluateReportThreshold, sanitizeChatText } from '../services/moderation.js';
+import { generateAccessToken } from '../services/auth-tokens.js';
 import { logger } from '../utils/logger.js';
 
 interface AuthenticatedWebSocket extends WebSocket {
@@ -296,6 +297,7 @@ export function setupWebSocket(app: FastifyInstance) {
             fastify,
             matchingService,
             savedPreferences,
+            activeConnections,
             pubsub
           );
         } catch (err) {
@@ -322,10 +324,11 @@ export function setupWebSocket(app: FastifyInstance) {
       });
 
       const queryData = request.query as { token?: string; presenceId?: string; lang?: string };
+      const bearerHeader = request.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
       const token =
         queryData?.token ||
-        request.cookies?.accessToken ||
-        request.headers.authorization?.replace(/^Bearer\s+/i, '');
+        bearerHeader ||
+        request.cookies?.accessToken;
 
       try {
         let user: {
@@ -373,6 +376,7 @@ export function setupWebSocket(app: FastifyInstance) {
           }
         }
 
+        let guestToken: string | undefined;
         if (!user || !decoded) {
           const anonCode = crypto.randomBytes(4).toString('hex');
           const safeLang =
@@ -408,6 +412,9 @@ export function setupWebSocket(app: FastifyInstance) {
             username: user.username,
             role: user.role,
           };
+          guestToken = generateAccessToken(user, '24h');
+        } else if (user.email.endsWith('@guest.randomvibz.local')) {
+          guestToken = generateAccessToken(user, '24h');
         }
 
         // Replace any prior active tab/socket for the same user cleanly to prevent simultaneous multi-session conflicts
@@ -433,7 +440,7 @@ export function setupWebSocket(app: FastifyInstance) {
         if (isClosed) return;
 
         isReady = true;
-        send(connection, { type: 'HEARTBEAT_ACK', selfUserId: user.id });
+        send(connection, { type: 'HEARTBEAT_ACK', selfUserId: user.id, ...(guestToken ? { guestToken } : {}) });
         broadcastOnlineCount();
 
         for (const frame of earlyFrames.splice(0)) {
@@ -451,8 +458,9 @@ export function setupWebSocket(app: FastifyInstance) {
         connection.on('close', async () => {
           clearInterval(heartbeatInterval);
           clearMatchRetryTimer(connection);
-          if (activeConnections.get(user.id) === connection) {
-            activeConnections.delete(user.id);
+          const boundUserId = connection.userId || user.id;
+          if (activeConnections.get(boundUserId) === connection) {
+            activeConnections.delete(boundUserId);
             broadcastOnlineCount();
             await handleDisconnect(
               connection,
@@ -483,9 +491,43 @@ async function handleMessage(
   fastify: FastifyInstance,
   matchingService: MatchingService,
   savedPreferences: Map<string, SavedQueuePref>,
+  activeConnections: Map<string, AuthenticatedWebSocket>,
   pubsub: PubSubService
 ) {
   switch (message.type) {
+    case 'AUTH': {
+      // Allow re-binding or verifying an unqueued socket via its first AUTH message (mobile fallback)
+      if (ws.activeSessionId) break;
+      try {
+        const verified = jwt.verify(message.token, config.JWT_SECRET) as JwtPayload;
+        const found = await fastify.prisma.user.findUnique({
+          where: { id: verified.sub },
+          select: {
+            id: true,
+            email: true,
+            username: true,
+            isActive: true,
+            isSuspended: true,
+            isAdult: true,
+            onboardingCompleted: true,
+            role: true,
+          },
+        });
+        if (found && found.isActive && !found.isSuspended && found.isAdult && found.onboardingCompleted) {
+          if (ws.userId && ws.userId !== found.id && activeConnections.get(ws.userId) === ws) {
+            activeConnections.delete(ws.userId);
+          }
+          ws.userId = found.id;
+          ws.user = { ...verified, role: found.role };
+          activeConnections.set(found.id, ws);
+          send(ws, { type: 'HEARTBEAT_ACK', selfUserId: found.id });
+        }
+      } catch {
+        // Ignore expired AUTH ticket and remain on the active guest identity
+      }
+      break;
+    }
+
     case 'JOIN_TEXT_QUEUE':
       await handleJoinQueue(ws, message.preferences, false, fastify, matchingService, savedPreferences, pubsub);
       break;
@@ -675,9 +717,17 @@ function startMatchRetryTimer(
         isInitiator: true,
       });
 
+      if (isVideo) {
+        activeVideoPeers.set(match.sessionId, {
+          user1Id: userId,
+          user2Id: match.partnerId,
+        });
+      }
+
       await pubsub.publish(PUBSUB_CHANNELS.MATCH_FOUND, {
         sessionId: match.sessionId,
         targetUserId: match.partnerId,
+        callerId: userId,
         partnerProfile: match.callerProfile,
         isVideo,
         isInitiator: false,

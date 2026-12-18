@@ -60,6 +60,17 @@ describe('API / WS cross-origin URL resolution & WebRTC helpers', () => {
       credential: 'rv_secret',
     });
 
+    const withMultiTurn = buildFallbackIceServers({
+      turnUrls: 'turn:relay.metered.ca:80, turns:relay.metered.ca:443?transport=tcp',
+      turnUsername: 'u1',
+      turnCredential: 'p1',
+    });
+    expect(withMultiTurn[1]).toEqual({
+      urls: ['turn:relay.metered.ca:80', 'turns:relay.metered.ca:443?transport=tcp'],
+      username: 'u1',
+      credential: 'p1',
+    });
+
     expect(formatMediaPermissionError(new DOMException('Denied', 'NotAllowedError'))).toContain(
       'permission was denied'
     );

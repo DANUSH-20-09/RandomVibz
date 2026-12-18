@@ -15,9 +15,38 @@ const DEFAULT_STUN_URLS = [
   'stun:stun1.l.google.com:19302',
 ];
 
+export interface IceServerEntry {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
 export class TurnCredentialService {
   private static readonly TTL_SECONDS = 86400; // 24 hours
   private static readonly USERNAME_PREFIX = 'rv';
+
+  /**
+   * Formats TurnCredentials into standard RTCIceServer[] with separate STUN and TURN entries
+   * (avoiding credential warnings on stun: URIs in Safari WebKit) supporting UDP and TCP/TLS 443.
+   */
+  static toIceServers(credentials: TurnCredentials): IceServerEntry[] {
+    const stunUrls = credentials.urls.filter((u) => u.startsWith('stun:') || u.startsWith('stuns:'));
+    const turnUrls = credentials.urls.filter((u) => u.startsWith('turn:') || u.startsWith('turns:'));
+
+    const iceServers: IceServerEntry[] = [
+      { urls: stunUrls.length > 0 ? stunUrls : DEFAULT_STUN_URLS },
+    ];
+
+    if (turnUrls.length > 0) {
+      iceServers.push({
+        urls: turnUrls,
+        ...(credentials.username ? { username: credentials.username } : {}),
+        ...(credentials.credential ? { credential: credentials.credential } : {}),
+      });
+    }
+
+    return iceServers;
+  }
 
   /**
    * Generate static TURN credentials (e.g., Metered OpenRelay / managed TURN) or

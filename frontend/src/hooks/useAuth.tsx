@@ -10,7 +10,7 @@ import {
   EmailRegisterInput,
 } from '@randomvibz/shared';
 import { getSavedDisplayName } from '../utils/displayName';
-import { apiFetch, setStoredAccessToken } from '../utils/api';
+import { apiFetch, getStoredAccessToken, setStoredAccessToken } from '../utils/api';
 
 interface AuthContextType {
   user: UserProfile | null;
@@ -37,6 +37,7 @@ interface AuthTokenPayload {
 }
 
 async function fetchApi<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const tokenBefore = getStoredAccessToken();
   const res = await apiFetch(`${API_BASE}${endpoint}`, {
     ...options,
     headers: {
@@ -48,7 +49,7 @@ async function fetchApi<T>(endpoint: string, options: RequestInit = {}): Promise
   const data = (await res.json()) as ApiResponse<unknown> & T;
 
   if (!res.ok) {
-    if (res.status === 401) {
+    if (res.status === 401 && tokenBefore && getStoredAccessToken() === tokenBefore) {
       setStoredAccessToken(null);
     }
     const err = new Error(data.error?.message || 'Request failed') as Error & { code?: string };
@@ -69,14 +70,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   } = useQuery({
     queryKey: ['auth', 'me'],
     queryFn: async () => {
+      const tokenBefore = getStoredAccessToken();
       try {
         const res = await fetchApi<ApiResponse<{ user: UserProfile | null }>>('/auth/me');
-        if (!res.data?.user) {
+        if (!res.data?.user && tokenBefore && getStoredAccessToken() === tokenBefore) {
           setStoredAccessToken(null);
         }
         return res.data?.user ?? null;
       } catch {
-        setStoredAccessToken(null);
+        if (tokenBefore && getStoredAccessToken() === tokenBefore) {
+          setStoredAccessToken(null);
+        }
         return null;
       }
     },

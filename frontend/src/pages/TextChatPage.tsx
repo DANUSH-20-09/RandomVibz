@@ -20,6 +20,7 @@ import {
 import { useAuth } from '../hooks/useAuth';
 import { useTypingIndicator } from '../hooks/useTypingIndicator';
 import { connectChatWebSocketWithGuestFallback } from '../utils/wsClient';
+import { setStoredAccessToken } from '../utils/api';
 import { SafetyActionModal } from '../components/SafetyActionModal';
 import { TypingIndicator } from '../components/TypingIndicator';
 import { PageTransition, cn } from '../components/ui';
@@ -216,6 +217,9 @@ export function TextChatPage() {
                 socketUserIdRef.current = msg.selfUserId;
                 setSocketUserId(msg.selfUserId);
               }
+              if (msg.guestToken) {
+                setStoredAccessToken(msg.guestToken);
+              }
               break;
 
             case 'QUEUE_JOINED':
@@ -286,6 +290,14 @@ export function TextChatPage() {
             }
 
             case 'ERROR': {
+              if (msg.code === 'UNAUTHORIZED' || /authentication required/i.test(msg.message)) {
+                void startGuestSession({
+                  confirmAdult: true,
+                  acceptTerms: true,
+                  language: languageRef.current || 'en',
+                }).catch(() => {});
+                break;
+              }
               setWsError(msg.message);
               if (msg.code === 'SESSION_REPLACED') {
                 updateChatState('idle');
@@ -313,7 +325,12 @@ export function TextChatPage() {
         }
       };
     } catch (err) {
-      setWsError(err instanceof Error ? err.message : 'Unable to establish WebSocket connection.');
+      const rawMessage = err instanceof Error ? err.message : '';
+      setWsError(
+        /authentication required/i.test(rawMessage)
+          ? 'Could not reach the real-time server cleanly. Tap Start to retry.'
+          : rawMessage || 'Unable to establish WebSocket connection.'
+      );
       updateChatState('idle');
     }
   }, [

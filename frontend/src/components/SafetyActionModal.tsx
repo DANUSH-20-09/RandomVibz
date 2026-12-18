@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Flag, Ban, X, CheckCircle2 } from 'lucide-react';
 import { ReportReason } from '@randomvibz/shared';
 import { GlassCard, GlassButton } from './ui';
-import { apiFetch } from '../utils/api';
+import { apiFetch, setStoredAccessToken } from '../utils/api';
 
 interface SafetyActionModalProps {
   isOpen: boolean;
@@ -46,16 +46,31 @@ export function SafetyActionModal({
     setSubmitting(true);
 
     try {
-      const reportRes = await apiFetch('/api/safety/report', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
-          targetId,
-          reason,
-          description: description.trim() || undefined,
-        }),
-      });
+      const submitReport = () =>
+        apiFetch('/api/safety/report', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            targetId,
+            reason,
+            description: description.trim() || undefined,
+          }),
+        });
+
+      let reportRes = await submitReport();
+      if (reportRes.status === 401) {
+        const guestRes = await apiFetch('/api/auth/guest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ confirmAdult: true, acceptTerms: true, language: 'en' }),
+        });
+        const guestJson = await guestRes.json().catch(() => null);
+        if (guestJson?.data?.tokens?.accessToken) {
+          setStoredAccessToken(guestJson.data.tokens.accessToken);
+          reportRes = await submitReport();
+        }
+      }
+
       const reportJson = await reportRes.json();
       if (!reportRes.ok || !reportJson.success) {
         throw new Error(reportJson.error?.message || 'Unable to file report.');

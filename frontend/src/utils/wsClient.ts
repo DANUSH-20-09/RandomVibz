@@ -1,5 +1,5 @@
 import { getPresenceClientId } from './presence';
-import { apiFetch, wsUrl } from './api';
+import { apiFetch, getStoredAccessToken, setStoredAccessToken, wsUrl } from './api';
 
 export class WebSocketAuthError extends Error {
   status: number;
@@ -11,18 +11,20 @@ export class WebSocketAuthError extends Error {
 }
 
 /**
- * Opens `/ws` directly as an anonymous visitor when zero-auth talking is enabled
- * or when cross-origin mobile cookies/tickets are unavailable.
+ * Opens `/ws` directly with optional Bearer token in query (plus optional first AUTH message)
+ * so cross-site cookie blocking on iOS Safari never blocks matchmaking or video signaling.
  */
-export function connectDirectAnonymousWebSocket(language?: string): WebSocket {
+export function connectDirectAnonymousWebSocket(language?: string, bearerToken?: string): WebSocket {
   const presenceId = encodeURIComponent(getPresenceClientId());
   const langQuery = language ? `&lang=${encodeURIComponent(language)}` : '';
-  return new WebSocket(wsUrl(`/ws?presenceId=${presenceId}${langQuery}`));
+  const token = bearerToken || getStoredAccessToken();
+  const tokenQuery = token ? `&token=${encodeURIComponent(token)}` : '';
+  return new WebSocket(wsUrl(`/ws?presenceId=${presenceId}${langQuery}${tokenQuery}`));
 }
 
 /**
- * Acquires a short-lived signed WebSocket ticket using HttpOnly cookies and/or
- * Bearer auth (for iPhone Safari / cross-site cookie blocking) and opens `/ws`.
+ * Acquires a short-lived signed WebSocket ticket using Bearer auth and/or cookies,
+ * stores any returned guest token for Safari ITP safety, and opens `/ws`.
  */
 export async function createAuthenticatedWebSocket(preloadedWsToken?: string): Promise<WebSocket> {
   const presenceId = encodeURIComponent(getPresenceClientId());
@@ -34,14 +36,24 @@ export async function createAuthenticatedWebSocket(preloadedWsToken?: string): P
     return new WebSocket(endpoint);
   }
 
+  // If we already hold a stored JWT access token in localStorage/memory, connect directly without extra roundtrip
+  const storedAccess = getStoredAccessToken();
+  if (storedAccess) {
+    return connectDirectAnonymousWebSocket(undefined, storedAccess);
+  }
+
   const res = await apiFetch('/api/auth/ws-token');
   const data = await res.json();
 
   if (!res.ok || !data?.success || !data?.data?.token) {
     throw new WebSocketAuthError(
-      data?.error?.message || 'Unable to authenticate WebSocket connection',
+      data?.error?.message || 'Unable to establish live socket session',
       res.status
     );
+  }
+
+  if (data.data.guestToken) {
+    setStoredAccessToken(data.data.guestToken);
   }
 
   const endpoint = wsUrl(`/ws?token=${encodeURIComponent(data.data.token)}&presenceId=${presenceId}`);
@@ -49,9 +61,8 @@ export async function createAuthenticatedWebSocket(preloadedWsToken?: string): P
 }
 
 /**
- * Opens `/ws` using an already-minted ticket when present, otherwise attempts
- * guest session renewal, and falls back directly to zero-auth anonymous `/ws`
- * so talking/chatting never blocks behind "Authentication required".
+ * Opens `/ws` using stored Bearer token, preloaded WS ticket, silent guest renewal,
+ * or direct anonymous WebSocket handshake without ever surfacing "Authentication required".
  */
 export async function connectChatWebSocketWithGuestFallback(options: {
   preloadedWsToken?: string;
@@ -59,19 +70,33 @@ export async function connectChatWebSocketWithGuestFallback(options: {
   language?: string;
   createGuestSession: () => Promise<{ wsToken?: string }>;
 }): Promise<WebSocket> {
-  try {
-    return await createAuthenticatedWebSocket(options.preloadedWsToken);
-  } catch (err) {
-    if (err instanceof WebSocketAuthError && options.canUseGuestFallback) {
-      try {
-        const refreshed = await options.createGuestSession();
-        if (refreshed.wsToken) {
-          return createAuthenticatedWebSocket(refreshed.wsToken);
-        }
-      } catch {
-        // Fall through cleanly to zero-auth anonymous WebSocket connection
+  if (options.preloadedWsToken) {
+    return createAuthenticatedWebSocket(options.preloadedWsToken);
+  }
+
+  const stored = getStoredAccessToken();
+  if (stored) {
+    return connectDirectAnonymousWebSocket(options.language, stored);
+  }
+
+  if (options.canUseGuestFallback) {
+    try {
+      const created = await options.createGuestSession();
+      if (created.wsToken) {
+        return createAuthenticatedWebSocket(created.wsToken);
       }
+      const nextStored = getStoredAccessToken();
+      if (nextStored) {
+        return connectDirectAnonymousWebSocket(options.language, nextStored);
+      }
+    } catch {
+      // Fall through cleanly to zero-auth anonymous WebSocket connection
     }
+  }
+
+  try {
+    return await createAuthenticatedWebSocket();
+  } catch {
     return connectDirectAnonymousWebSocket(options.language);
   }
 }

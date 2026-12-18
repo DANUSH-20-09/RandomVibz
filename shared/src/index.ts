@@ -360,7 +360,13 @@ export const TypingStopMessage = z.object({
   sessionId: z.string().min(1),
 });
 
+export const AuthMessage = z.object({
+  type: z.literal('AUTH'),
+  token: z.string().min(1),
+});
+
 export const ClientMessage = z.discriminatedUnion('type', [
+  AuthMessage,
   JoinTextQueueMessage,
   JoinVideoQueueMessage,
   LeaveQueueMessage,
@@ -450,6 +456,7 @@ export const UserReportedMessage = z.object({
 export const HeartbeatAckMessage = z.object({
   type: z.literal('HEARTBEAT_ACK'),
   selfUserId: z.string().optional(),
+  guestToken: z.string().optional(),
 });
 
 export const OnlineCountMessage = z.object({
