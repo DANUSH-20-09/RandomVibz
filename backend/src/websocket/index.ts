@@ -950,9 +950,10 @@ async function handleNextUser(
   // Clear synchronously before async DB/Redis work so stale signals/disconnects for targetSession drop immediately
   ws.activeSessionId = undefined;
 
+  let notifyPartnerId: string | null = null;
   try {
     if (targetSession) {
-      await endSessionAndNotify(targetSession, userId, 'next', fastify, matchingService, pubsub);
+      notifyPartnerId = await endSessionOnly(targetSession, userId, true, fastify, matchingService);
     }
 
     const pref = savedPreferences.get(userId) ?? {
@@ -972,19 +973,28 @@ async function handleNextUser(
     logger.error({ err, userId }, 'Failed to re-enter queue after Next');
     send(ws, { type: 'ERROR', code: 'QUEUE_ERROR', message: 'Unable to find next user right now' });
   } finally {
+    if (notifyPartnerId && targetSession) {
+      await pubsub
+        .publish(PUBSUB_CHANNELS.PARTNER_DISCONNECTED, {
+          sessionId: targetSession,
+          recipientId: notifyPartnerId,
+          reason: 'next',
+          requeue: true,
+        })
+        .catch(() => {});
+    }
     ws.isTransitioning = false;
   }
 }
 
-async function endSessionAndNotify(
+async function endSessionOnly(
   sessionId: string,
   userId: string,
-  reason: 'next' | 'disconnect' | 'ended',
+  markSkip: boolean,
   fastify: FastifyInstance,
-  matchingService: MatchingService,
-  pubsub: PubSubService
-) {
-  if (!sessionId) return;
+  matchingService: MatchingService
+): Promise<string | null> {
+  if (!sessionId) return null;
 
   const videoSession = await fastify.prisma.videoSession.findUnique({
     where: { id: sessionId },
@@ -999,16 +1009,36 @@ async function endSessionAndNotify(
     : null;
 
   const session = videoSession || textSession;
-  if (!session || session.status === SessionStatus.ENDED) return;
-  if (session.user1Id !== userId && session.user2Id !== userId) return;
+  if (!session || session.status === SessionStatus.ENDED) return null;
+  if (session.user1Id !== userId && session.user2Id !== userId) return null;
 
   activeVideoPeers.delete(sessionId);
   const partnerId = await matchingService.endSession(sessionId, Boolean(videoSession), userId);
-  if (!partnerId) return;
+  if (!partnerId) return null;
 
-  if (reason === 'next' || reason === 'disconnect') {
+  if (markSkip) {
     await matchingService.markSkippedPair(userId, partnerId);
   }
+
+  return partnerId;
+}
+
+async function endSessionAndNotify(
+  sessionId: string,
+  userId: string,
+  reason: 'next' | 'disconnect' | 'ended',
+  fastify: FastifyInstance,
+  matchingService: MatchingService,
+  pubsub: PubSubService
+) {
+  const partnerId = await endSessionOnly(
+    sessionId,
+    userId,
+    reason === 'next' || reason === 'disconnect',
+    fastify,
+    matchingService
+  );
+  if (!partnerId) return;
 
   if (reason === 'ended') {
     await pubsub.publish(PUBSUB_CHANNELS.SESSION_END, {

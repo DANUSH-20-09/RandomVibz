@@ -66,7 +66,7 @@ export class MatchingService {
 
   private static readonly VIBE_RELAX_MS = 8000;
   private static readonly LANG_RELAX_MS = 10000;
-  private static readonly SKIP_COOLDOWN_SECONDS = 25;
+  private static readonly SKIP_COOLDOWN_SECONDS = 120;
 
   constructor(redis: Redis, prisma: PrismaClient) {
     this.redis = redis;

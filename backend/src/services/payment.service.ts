@@ -31,18 +31,16 @@ export function getPaymentGatewayAvailability() {
 }
 
 export async function getOrCreateMembershipConfig(prisma: PrismaClient) {
-  let plan = await prisma.membershipConfig.findUnique({
+  let plan = await prisma.membershipConfig.upsert({
     where: { slug: DEFAULT_PLAN_SLUG },
+    update: {},
+    create: {
+      slug: DEFAULT_PLAN_SLUG,
+      pricePaiseInr: 20000,
+    },
   });
 
-  if (!plan) {
-    plan = await prisma.membershipConfig.create({
-      data: {
-        slug: DEFAULT_PLAN_SLUG,
-        pricePaiseInr: 20000,
-      },
-    });
-  } else if (plan.pricePaiseInr === 79900) {
+  if (plan.pricePaiseInr === 79900) {
     plan = await prisma.membershipConfig.update({
       where: { id: plan.id },
       data: { pricePaiseInr: 20000 },
