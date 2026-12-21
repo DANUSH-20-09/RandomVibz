@@ -42,6 +42,7 @@ export default defineConfig({
         manualChunks: {
           'vendor-react': ['react', 'react-dom', 'react-router-dom', '@tanstack/react-query'],
           'vendor-motion': ['framer-motion', 'lucide-react'],
+          'vendor-three': ['three'],
         },
       },
     },
