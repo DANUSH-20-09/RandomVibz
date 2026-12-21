@@ -1,17 +1,23 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   resolveApiUrl,
   resolveWsUrl,
   normalizeBaseUrl,
   setStoredAccessToken,
   getStoredAccessToken,
+  setStoredTokens,
+  getStoredRefreshToken,
+  clearStoredTokens,
+  isJwtExpiringSoon,
+  apiFetch,
   buildAuthHeaders,
 } from '../api';
 import { buildFallbackIceServers, formatMediaPermissionError } from '../../hooks/useWebRTC';
 
 describe('API / WS cross-origin URL resolution & WebRTC helpers', () => {
   afterEach(() => {
-    setStoredAccessToken(null);
+    clearStoredTokens();
+    vi.restoreAllMocks();
   });
 
   it('stores and clears Bearer access tokens cleanly for Safari cross-origin fallback', () => {
@@ -24,6 +30,40 @@ describe('API / WS cross-origin URL resolution & WebRTC helpers', () => {
     });
     setStoredAccessToken(null);
     expect(getStoredAccessToken()).toBeNull();
+  });
+
+  it('detects expiring JWTs and auto-refreshes via refreshToken on 401 without cookies', async () => {
+    const expiredPayload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 60 }));
+    const futurePayload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 900 }));
+    const expiredJwt = `h.${expiredPayload}.s`;
+    const freshJwt = `h.${futurePayload}.s`;
+
+    expect(isJwtExpiringSoon(expiredJwt)).toBe(true);
+    expect(isJwtExpiringSoon(freshJwt)).toBe(false);
+
+    setStoredTokens({ accessToken: expiredJwt, refreshToken: 'rt_mobile_1' });
+    expect(getStoredRefreshToken()).toBe('rt_mobile_1');
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: { tokens: { accessToken: freshJwt, refreshToken: 'rt_mobile_2' } },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, data: { ok: true } }), { status: 200 })
+      );
+
+    const res = await apiFetch('/api/user/stats');
+    expect(res.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(getStoredAccessToken()).toBe(freshJwt);
+    expect(getStoredRefreshToken()).toBe('rt_mobile_2');
   });
   it('keeps relative API paths locally and resolves VITE_API_URL in split deployments', () => {
     expect(normalizeBaseUrl(' https://api.randomvibz.com/ ')).toBe('https://api.randomvibz.com');

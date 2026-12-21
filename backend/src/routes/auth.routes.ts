@@ -233,6 +233,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           },
           tokens: {
             accessToken: tokens.accessToken,
+            refreshToken: tokens.refreshToken,
             expiresIn: config.JWT_ACCESS_EXPIRY,
           },
         },
@@ -348,6 +349,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           },
           tokens: {
             accessToken: tokens.accessToken,
+            refreshToken: tokens.refreshToken,
             expiresIn: config.JWT_ACCESS_EXPIRY,
           },
         },
@@ -430,6 +432,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           },
           tokens: {
             accessToken: tokens.accessToken,
+            refreshToken: tokens.refreshToken,
             expiresIn: config.JWT_ACCESS_EXPIRY,
           },
         },
@@ -550,9 +553,10 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         });
       }
 
+      const isGuest = stored.user.email.endsWith('@guest.randomvibz.local');
       const nextTokenId = crypto.randomUUID();
       const nextRefreshToken = buildRefreshToken(stored.user.id, nextTokenId);
-      const nextAccessToken = generateAccessToken(stored.user);
+      const nextAccessToken = generateAccessToken(stored.user, isGuest ? '24h' : undefined);
       const nextExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
       await app.prisma.$transaction([
@@ -577,7 +581,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         data: {
           tokens: {
             accessToken: nextAccessToken,
-            expiresIn: config.JWT_ACCESS_EXPIRY,
+            refreshToken: nextRefreshToken,
+            expiresIn: isGuest ? '24h' : config.JWT_ACCESS_EXPIRY,
           },
         },
       };
@@ -634,7 +639,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
 
   // Logout current session
   app.post('/api/auth/logout', { preHandler: authenticate }, async (request, reply) => {
-    const refreshToken = request.cookies?.refreshToken;
+    const bodyToken = (request.body as { refreshToken?: string } | undefined)?.refreshToken;
+    const refreshToken = bodyToken || request.cookies?.refreshToken;
     if (refreshToken) {
       const hashed = hashRefreshToken(refreshToken);
       await app.prisma.refreshToken.deleteMany({
