@@ -103,9 +103,55 @@ export function VideoChatPage() {
   const [girlsOnly, setGirlsOnly] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
 
+  const [wsError, setWsError] = useState<string | null>(null);
+  const [isStartingGuest, setIsStartingGuest] = useState(false);
+  const [isNextPending, setIsNextPending] = useState(false);
+  const [queueReason, setQueueReason] = useState<'initial' | 'next' | 'partner_skipped' | 'partner_disconnected'>('initial');
+  const [callEndedNotice, setCallEndedNotice] = useState(false);
+
+  const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [messageInput, setMessageInput] = useState('');
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [guestAdultChecked, setGuestAdultChecked] = useState(Boolean(user?.isAdult));
+  const [socketUserId, setSocketUserId] = useState<string | null>(null);
+  const socketUserIdRef = useRef<string | null>(null);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const nextPendingRef = useRef(false);
+  const nextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const connectedBannerSessionRef = useRef<string | null>(null);
+  const hasActiveSessionRef = useRef(false);
+
+  const appendSystemMessage = useCallback((text: string) => {
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        senderId: 'system',
+        content: text,
+        createdAt: new Date().toISOString(),
+        isSystem: true,
+      },
+    ]);
+  }, []);
+
+  const clearNextPending = useCallback(() => {
+    if (nextTimerRef.current) {
+      clearTimeout(nextTimerRef.current);
+      nextTimerRef.current = null;
+    }
+    nextPendingRef.current = false;
+    setIsNextPending(false);
+  }, []);
+
   const handleWebRtcConnected = useCallback(() => {
     updateCallState('connected');
-  }, [updateCallState]);
+    const sid = sessionIdRef.current;
+    if (sid && connectedBannerSessionRef.current !== sid) {
+      connectedBannerSessionRef.current = sid;
+      appendSystemMessage('Stranger connected — live video and audio are active.');
+    }
+  }, [appendSystemMessage, updateCallState]);
 
   const handleWebRtcReconnecting = useCallback(() => {
     updateCallState('reconnecting');
@@ -147,17 +193,6 @@ export function VideoChatPage() {
     shouldAttemptReconnect: shouldAttemptWebRtcReconnect,
   });
 
-  const [wsError, setWsError] = useState<string | null>(null);
-  const [isStartingGuest, setIsStartingGuest] = useState(false);
-
-  const [messages, setMessages] = useState<ChatMsg[]>([]);
-  const [messageInput, setMessageInput] = useState('');
-  const [reportModalOpen, setReportModalOpen] = useState(false);
-  const [guestAdultChecked, setGuestAdultChecked] = useState(Boolean(user?.isAdult));
-  const [socketUserId, setSocketUserId] = useState<string | null>(null);
-  const socketUserIdRef = useRef<string | null>(null);
-
-  const wsRef = useRef<WebSocket | null>(null);
   const {
     partnerTyping,
     setPartnerTyping,
@@ -181,19 +216,6 @@ export function VideoChatPage() {
     girlsOnlyRef.current = girlsOnly;
   }, [girlsOnly]);
 
-  const appendSystemMessage = useCallback((text: string) => {
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        senderId: 'system',
-        content: text,
-        createdAt: new Date().toISOString(),
-        isSystem: true,
-      },
-    ]);
-  }, []);
-
   useEffect(() => {
     if (feedContainerRef.current && (messages.length > 0 || partnerTyping)) {
       feedContainerRef.current.scrollTop = feedContainerRef.current.scrollHeight;
@@ -216,6 +238,9 @@ export function VideoChatPage() {
 
   const connectAndQueue = useCallback(async () => {
     setWsError(null);
+    setCallEndedNotice(false);
+    setQueueReason('initial');
+    clearNextPending();
 
     // Best-effort 18+ guest session creation; never block anonymous video chat behind auth
     let preloadedWsToken: string | undefined;
@@ -290,10 +315,18 @@ export function VideoChatPage() {
               break;
 
             case 'QUEUE_JOINED':
+              clearNextPending();
+              if (msg.reason) {
+                setQueueReason(msg.reason);
+              }
               updateCallState('queued');
               break;
 
             case 'MATCH_FOUND': {
+              clearNextPending();
+              setCallEndedNotice(false);
+              connectedBannerSessionRef.current = null;
+              hasActiveSessionRef.current = true;
               sessionIdRef.current = msg.sessionId;
               setSessionId(msg.sessionId);
               setPartner(msg.partner);
@@ -301,7 +334,7 @@ export function VideoChatPage() {
               resetTyping();
               updateCallState('connecting_peer');
               appendSystemMessage(
-                `Matched with ${msg.partner.displayName || msg.partner.username}. Say hi!`
+                `Partner found (${msg.partner.displayName || msg.partner.username}) — Connecting...`
               );
               await setupPeerConnection(msg.sessionId, Boolean(msg.isInitiator), ws);
               break;
@@ -333,31 +366,50 @@ export function VideoChatPage() {
             }
 
             case 'PARTNER_DISCONNECTED': {
+              clearNextPending();
               cleanupPeerConnection();
               sendTypingSignal(false);
               setPartnerTyping(false);
+              connectedBannerSessionRef.current = null;
+              hasActiveSessionRef.current = false;
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
-              updateCallState('partner_disconnected');
-              appendSystemMessage('Stranger has disconnected. Press Next or Start (Esc) for someone new.');
+              if (msg.requeued) {
+                setMessages([]);
+                setQueueReason(msg.reason === 'next' ? 'partner_skipped' : 'partner_disconnected');
+                updateCallState('queued');
+                appendSystemMessage('Stranger disconnected. Finding a new stranger...');
+              } else {
+                updateCallState('partner_disconnected');
+                appendSystemMessage('Stranger disconnected. Press Start (Esc) for someone new.');
+              }
               break;
             }
 
             case 'SESSION_ENDED': {
+              clearNextPending();
+              const hadSession = hasActiveSessionRef.current;
+              hasActiveSessionRef.current = false;
               cleanupPeerConnection();
               sendTypingSignal(false);
               setPartnerTyping(false);
+              connectedBannerSessionRef.current = null;
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
               if (callStateRef.current !== 'queued') {
+                if (hadSession) {
+                  setCallEndedNotice(true);
+                  appendSystemMessage('Call ended — stranger left the call.');
+                }
                 updateCallState('idle');
               }
               break;
             }
 
             case 'USER_BLOCKED': {
+              hasActiveSessionRef.current = false;
               cleanupPeerConnection();
               sendTypingSignal(false);
               setPartnerTyping(false);
@@ -398,6 +450,7 @@ export function VideoChatPage() {
 
       ws.onclose = () => {
         wsRef.current = null;
+        clearNextPending();
         if (callStateRef.current !== 'idle' && callStateRef.current !== 'partner_disconnected') {
           cleanupPeerConnection();
           sessionIdRef.current = null;
@@ -407,6 +460,7 @@ export function VideoChatPage() {
         }
       };
     } catch (err) {
+      clearNextPending();
       const rawMessage = err instanceof Error ? err.message : '';
       setWsError(
         /authentication required/i.test(rawMessage)
@@ -418,6 +472,7 @@ export function VideoChatPage() {
   }, [
     appendSystemMessage,
     cleanupPeerConnection,
+    clearNextPending,
     guestAdultChecked,
     handleVideoSignal,
     isAuthenticated,
@@ -437,14 +492,28 @@ export function VideoChatPage() {
   ]);
 
   const handleNext = useCallback(() => {
+    if (nextPendingRef.current) return;
+    nextPendingRef.current = true;
+    setIsNextPending(true);
+    nextTimerRef.current = setTimeout(() => {
+      nextPendingRef.current = false;
+      setIsNextPending(false);
+      nextTimerRef.current = null;
+    }, 1200);
+
     cleanupPeerConnection();
     resetTyping();
+    hasActiveSessionRef.current = false;
+    connectedBannerSessionRef.current = null;
     const curSession = sessionIdRef.current;
     sessionIdRef.current = null;
     setSessionId(null);
     setPartner(null);
     setMessages([]);
+    setCallEndedNotice(false);
+    setQueueReason('next');
     updateCallState('queued');
+    appendSystemMessage('Finding a new stranger...');
 
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       if (curSession) {
@@ -458,13 +527,18 @@ export function VideoChatPage() {
         sendJoinVideoQueue(wsRef.current);
       }
     } else {
+      clearNextPending();
       void connectAndQueue();
     }
-  }, [cleanupPeerConnection, connectAndQueue, resetTyping, sendJoinVideoQueue, updateCallState]);
+  }, [appendSystemMessage, cleanupPeerConnection, clearNextPending, connectAndQueue, resetTyping, sendJoinVideoQueue, updateCallState]);
 
   const handleEndCall = useCallback(() => {
+    clearNextPending();
     cleanupPeerConnection();
+    stopMediaTracks();
     resetTyping();
+    hasActiveSessionRef.current = false;
+    connectedBannerSessionRef.current = null;
     const curSession = sessionIdRef.current;
     sessionIdRef.current = null;
     setSessionId(null);
@@ -477,17 +551,18 @@ export function VideoChatPage() {
         wsRef.current.send(JSON.stringify({ type: 'LEAVE_QUEUE' }));
       }
     }
+    setCallEndedNotice(true);
     updateCallState('idle');
-    appendSystemMessage('Chat ended. Press Start (Esc) whenever you are ready to match again.');
-  }, [appendSystemMessage, cleanupPeerConnection, resetTyping, updateCallState]);
+    appendSystemMessage('Call ended. Press Start (Esc) whenever you are ready to match again.');
+  }, [appendSystemMessage, cleanupPeerConnection, clearNextPending, resetTyping, stopMediaTracks, updateCallState]);
 
   const handlePrimaryEscAction = useCallback(() => {
     const cur = callStateRef.current;
     if (cur === 'idle' || cur === 'partner_disconnected') {
       void connectAndQueue();
-    } else if (cur === 'queued' || cur === 'connecting_ws' || cur === 'connecting_peer') {
+    } else if (cur === 'queued' || cur === 'connecting_ws') {
       handleEndCall();
-    } else if (cur === 'connected' || cur === 'reconnecting') {
+    } else if (cur === 'connecting_peer' || cur === 'connected' || cur === 'reconnecting') {
       handleNext();
     }
   }, [connectAndQueue, handleEndCall, handleNext]);
@@ -598,25 +673,33 @@ export function VideoChatPage() {
     if (wsError) return wsError;
     switch (callState) {
       case 'connecting_ws':
-        return 'Connecting to RandomVibz matching server...';
+        return 'Connecting...';
       case 'queued':
+        if (queueReason === 'partner_skipped' || queueReason === 'partner_disconnected') {
+          return 'Stranger disconnected — Finding a new stranger...';
+        }
+        if (queueReason === 'next') {
+          return 'Finding a new stranger...';
+        }
         return language
-          ? `Searching for ${LANGUAGE_OPTIONS.find((l) => l.code === language)?.label || language} speakers...`
-          : 'Searching for a random partner...';
+          ? `Finding a ${LANGUAGE_OPTIONS.find((l) => l.code === language)?.label || language} stranger...`
+          : 'Finding a new stranger...';
       case 'connecting_peer':
         return connectionTimedOut
           ? 'Video connection timed out — tap Retry or Next'
-          : 'Partner found — establishing live WebRTC video...';
+          : 'Connecting... Partner found — establishing live WebRTC video...';
       case 'connected':
-        return `Connected with ${partner?.displayName || partner?.username || 'Stranger'}`;
+        return `Connected — Stranger connected (${partner?.displayName || partner?.username || 'Stranger'})`;
       case 'reconnecting':
         return connectionTimedOut
           ? 'Unable to reach stranger directly — tap Retry or Next'
-          : 'Connection interrupted — attempting to reconnect...';
+          : 'Connection interrupted — reconnecting...';
       case 'partner_disconnected':
-        return 'Stranger has disconnected. Press Start / Next (Esc) for someone new.';
+        return 'Stranger disconnected. Press Start (Esc) for someone new.';
       default:
-        return 'Press Start (or Esc) to connect with someone new.';
+        return callEndedNotice
+          ? 'Call ended — click Start (Esc) to match again.'
+          : 'Press Start (or Esc) to connect with someone new.';
     }
   })();
 
@@ -697,8 +780,15 @@ export function VideoChatPage() {
                   </div>
                 ) : callState === 'partner_disconnected' ? (
                   <div className="space-y-2 max-w-xs px-5 py-4 rounded-2xl bg-white/75 dark:bg-slate-900/80 backdrop-blur-md border border-white/85 dark:border-white/15 shadow-glass-sm">
-                    <p className="text-sm font-bold text-ink">Stranger Disconnected</p>
+                    <p className="text-sm font-bold text-ink">Stranger disconnected</p>
                     <p className="text-xs text-ink-secondary">Press Next or Start (Esc) to meet someone new.</p>
+                  </div>
+                ) : callEndedNotice ? (
+                  <div className="space-y-1.5 max-w-xs px-5 py-4 rounded-2xl bg-white/75 dark:bg-slate-900/80 backdrop-blur-md border border-white/85 dark:border-white/15 shadow-glass-sm">
+                    <p className="font-display text-base font-bold text-ink">Call ended</p>
+                    <p className="text-xs text-ink-secondary">
+                      Camera &amp; microphone stopped. Click <span className="font-semibold text-accent-600 dark:text-accent-400">Start (Esc)</span> whenever you want a new match.
+                    </p>
                   </div>
                 ) : (
                   <div className="space-y-1.5 max-w-xs px-5 py-4 rounded-2xl bg-white/75 dark:bg-slate-900/80 backdrop-blur-md border border-white/85 dark:border-white/15 shadow-glass-sm">
@@ -814,6 +904,19 @@ export function VideoChatPage() {
                   <div className="space-y-1.5 px-4 py-3 rounded-2xl bg-white/75 dark:bg-slate-900/80 backdrop-blur-md border border-white/85 dark:border-white/15 shadow-glass-sm">
                     <VideoOff className="w-7 h-7 text-ink-secondary mx-auto" />
                     <p className="text-xs text-ink font-medium">Your camera is paused</p>
+                  </div>
+                ) : callEndedNotice ? (
+                  <div className="space-y-2 px-4 py-3 rounded-2xl bg-white/75 dark:bg-slate-900/80 backdrop-blur-md border border-white/85 dark:border-white/15 shadow-glass-sm">
+                    <VideoOff className="w-7 h-7 text-ink-secondary mx-auto" />
+                    <p className="text-xs text-ink font-medium">Call ended — camera &amp; mic stopped</p>
+                    <button
+                      type="button"
+                      onClick={() => void requestMedia(selectedVideoId || undefined, selectedAudioId || undefined)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent-500 hover:bg-accent-600 text-white text-[11px] font-semibold shadow-accent-soft transition-all"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      Re-open Preview
+                    </button>
                   </div>
                 ) : (
                   <div className="space-y-2 px-4 py-3 rounded-2xl bg-white/75 dark:bg-slate-900/80 backdrop-blur-md border border-white/85 dark:border-white/15 shadow-glass-sm">
@@ -1153,13 +1256,13 @@ export function VideoChatPage() {
             <form onSubmit={handleSendText} className="flex items-stretch gap-2">
               <button
                 type="button"
-                disabled={isStartingGuest}
+                disabled={isStartingGuest || isNextPending}
                 onClick={handlePrimaryEscAction}
                 className={cn(
                   'min-w-[84px] sm:min-w-[96px] px-3.5 py-2.5 rounded-2xl flex flex-col items-center justify-center leading-tight font-display font-bold transition-all shrink-0 disabled:opacity-60',
-                  callState === 'connected' || callState === 'reconnecting'
+                  callState === 'connecting_peer' || callState === 'connected' || callState === 'reconnecting'
                     ? 'bg-gradient-to-b from-accent-500 to-accent-600 text-white shadow-accent-soft hover:from-accent-600 hover:to-accent-700'
-                    : callState === 'queued' || callState === 'connecting_peer' || callState === 'connecting_ws'
+                    : callState === 'queued' || callState === 'connecting_ws'
                       ? 'bg-rose-500 hover:bg-rose-600 text-white shadow-glass-sm'
                       : 'bg-gradient-to-b from-accent-500 to-accent-600 text-white shadow-accent-soft hover:from-accent-600 hover:to-accent-700'
                 )}
@@ -1169,13 +1272,13 @@ export function VideoChatPage() {
                 ) : (
                   <>
                     <span className="inline-flex items-center gap-1 text-sm">
-                      {callState === 'connected' || callState === 'reconnecting' ? (
+                      {callState === 'connecting_peer' ||
+                      callState === 'connected' ||
+                      callState === 'reconnecting' ? (
                         <>
                           <SkipForward className="w-3.5 h-3.5" /> Next
                         </>
-                      ) : callState === 'queued' ||
-                        callState === 'connecting_peer' ||
-                        callState === 'connecting_ws' ? (
+                      ) : callState === 'queued' || callState === 'connecting_ws' ? (
                         <>
                           <Square className="w-3 h-3 fill-current" /> Stop
                         </>

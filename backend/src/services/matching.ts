@@ -62,9 +62,11 @@ export class MatchingService {
   private static readonly USER_BLOCKED_PREFIX = 'user:blocked';
   private static readonly USER_BLOCKED_BY_PREFIX = 'user:blocked_by';
   private static readonly USER_LAST_PARTNER_PREFIX = 'user:last_partner';
+  private static readonly USER_SKIP_COOLDOWN_PREFIX = 'user:skip_pair';
 
   private static readonly VIBE_RELAX_MS = 8000;
   private static readonly LANG_RELAX_MS = 10000;
+  private static readonly SKIP_COOLDOWN_SECONDS = 25;
 
   constructor(redis: Redis, prisma: PrismaClient) {
     this.redis = redis;
@@ -140,6 +142,24 @@ export class MatchingService {
       status: UserStatus.ONLINE,
       premiumBadge: isPremium,
     };
+  }
+
+  private static skipPairKey(userA: string, userB: string): string {
+    const [first, second] = userA < userB ? [userA, userB] : [userB, userA];
+    return `${MatchingService.USER_SKIP_COOLDOWN_PREFIX}:${first}:${second}`;
+  }
+
+  /**
+   * Prevents two users who just skipped each other from being rematched instantly when alone in queue.
+   */
+  async markSkippedPair(userA: string, userB: string): Promise<void> {
+    if (!userA || !userB || userA === userB) return;
+    await this.redis.set(
+      MatchingService.skipPairKey(userA, userB),
+      '1',
+      'EX',
+      MatchingService.SKIP_COOLDOWN_SECONDS
+    );
   }
 
   /**
@@ -436,7 +456,10 @@ export class MatchingService {
         };
 
         if (lastPartnerId && candidateId === lastPartnerId) {
-          recentFallback.push(scored);
+          const skipCooldown = await this.redis.get(MatchingService.skipPairKey(userId, candidateId));
+          if (!skipCooldown) {
+            recentFallback.push(scored);
+          }
         } else {
           nonRecentEligible.push(scored);
         }
@@ -537,7 +560,8 @@ export class MatchingService {
   }
 
   /**
-   * Terminate a video or text session and free both users cleanly.
+   * Atomically terminate a video or text session and free both users cleanly without
+   * clobbering any newer active session or queued state created concurrently.
    */
   async endSession(sessionId: string, isVideo: boolean, userId: string): Promise<string | null> {
     const partnerId = await this.getPartnerId(sessionId, isVideo, userId);
@@ -547,10 +571,29 @@ export class MatchingService {
         where: { id: sessionId },
         select: { connectedAt: true, status: true },
       });
-      if (existing && existing.status !== SessionStatus.ENDED) {
-        const duration = existing.connectedAt
-          ? Math.max(0, Math.round((Date.now() - existing.connectedAt.getTime()) / 1000))
-          : null;
+      if (!existing || existing.status === SessionStatus.ENDED) {
+        await this.clearActiveSessionIfMatching(userId, sessionId);
+        return null;
+      }
+
+      const duration = existing.connectedAt
+        ? Math.max(0, Math.round((Date.now() - existing.connectedAt.getTime()) / 1000))
+        : null;
+
+      if (typeof this.prisma.videoSession.updateMany === 'function') {
+        const claimed = await this.prisma.videoSession.updateMany({
+          where: { id: sessionId, status: { not: SessionStatus.ENDED } },
+          data: {
+            status: SessionStatus.ENDED,
+            endedAt: new Date(),
+            duration,
+          },
+        });
+        if (claimed.count === 0) {
+          await this.clearActiveSessionIfMatching(userId, sessionId);
+          return null;
+        }
+      } else {
         await this.prisma.videoSession.update({
           where: { id: sessionId },
           data: {
@@ -561,22 +604,29 @@ export class MatchingService {
         });
       }
     } else {
-      await this.prisma.textSession
-        .updateMany({
-          where: { id: sessionId, status: { not: SessionStatus.ENDED } },
-          data: { status: SessionStatus.ENDED, endedAt: new Date() },
-        });
+      const existing = await this.prisma.textSession.findUnique?.({
+        where: { id: sessionId },
+        select: { status: true },
+      });
+      if (existing && existing.status === SessionStatus.ENDED) {
+        await this.clearActiveSessionIfMatching(userId, sessionId);
+        return null;
+      }
+
+      const claimed = await this.prisma.textSession.updateMany({
+        where: { id: sessionId, status: { not: SessionStatus.ENDED } },
+        data: { status: SessionStatus.ENDED, endedAt: new Date() },
+      });
+      if (claimed && typeof claimed.count === 'number' && claimed.count === 0) {
+        await this.clearActiveSessionIfMatching(userId, sessionId);
+        return null;
+      }
     }
 
-    await this.redis.set(`${MatchingService.USER_ACTIVE_PREFIX}:${userId}`, 'none', 'EX', 86400);
+    await this.clearActiveSessionIfMatching(userId, sessionId);
 
     if (partnerId) {
-      await this.redis.set(
-        `${MatchingService.USER_ACTIVE_PREFIX}:${partnerId}`,
-        'none',
-        'EX',
-        86400
-      );
+      await this.clearActiveSessionIfMatching(partnerId, sessionId);
       await this.prisma.user.updateMany({
         where: { id: { in: [userId, partnerId] } },
         data: { status: UserStatus.ONLINE },
@@ -590,6 +640,14 @@ export class MatchingService {
 
     logger.info({ sessionId, userId, partnerId, isVideo }, 'Session ended cleanly');
     return partnerId;
+  }
+
+  private async clearActiveSessionIfMatching(userId: string, sessionId: string): Promise<void> {
+    const activeKey = `${MatchingService.USER_ACTIVE_PREFIX}:${userId}`;
+    const current = await this.redis.get(activeKey);
+    if (!current || current === sessionId) {
+      await this.redis.set(activeKey, 'none', 'EX', 86400);
+    }
   }
 
   private async getPartnerId(

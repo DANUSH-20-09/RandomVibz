@@ -276,15 +276,19 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       pcRef.current.close();
       pcRef.current = null;
     }
+    if (remoteStreamRef.current) {
+      remoteStreamRef.current.getTracks().forEach((t) => t.stop());
+      remoteStreamRef.current = null;
+    }
     wsRef.current = null;
     isInitiatorRef.current = false;
     activeSessionIdRef.current = null;
-    remoteStreamRef.current = null;
     applyingRemoteDescRef.current = false;
     pendingIceRef.current = [];
     pendingSignalsRef.current = [];
     setConnectionTimedOut(false);
     if (remoteVideoRef.current) {
+      remoteVideoRef.current.pause();
       remoteVideoRef.current.srcObject = null;
     }
   }, [clearRecoveryTimers]);
@@ -438,6 +442,11 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       signal: { type: 'offer' | 'answer' | 'ice-candidate' | 'end'; payload?: unknown },
       ws: WebSocket | null
     ) => {
+      const isStillCurrent = () =>
+        pcRef.current === pc && activeSessionIdRef.current === activeSessionId;
+
+      if (!isStillCurrent()) return;
+
       if (signal.type === 'offer') {
         applyingRemoteDescRef.current = true;
         try {
@@ -447,10 +456,15 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
         } finally {
           applyingRemoteDescRef.current = false;
         }
+        if (!isStillCurrent()) return;
         await flushPendingIce(pc);
+        if (!isStillCurrent()) return;
 
         const answer = await pc.createAnswer();
+        if (!isStillCurrent()) return;
         await pc.setLocalDescription(answer);
+        if (!isStillCurrent()) return;
+
         if (ws?.readyState === WebSocket.OPEN) {
           ws.send(
             JSON.stringify({
@@ -469,6 +483,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
         } finally {
           applyingRemoteDescRef.current = false;
         }
+        if (!isStillCurrent()) return;
         await flushPendingIce(pc);
       } else if (signal.type === 'ice-candidate' && signal.payload) {
         const candidate = signal.payload as RtcIceCandidatePayload;
@@ -531,6 +546,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       pcRef.current = pc;
 
       pc.ontrack = (event) => {
+        if (pcRef.current !== pc || activeSessionIdRef.current !== activeSessionId) return;
         const incomingStream = event.streams?.[0] ?? remoteStreamRef.current ?? new MediaStream();
         if (!event.streams?.[0]) {
           incomingStream.addTrack(event.track);
@@ -552,6 +568,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
 
       // Instant Trickle ICE — never wait for iceGatheringState === 'complete'
       pc.onicecandidate = (event) => {
+        if (pcRef.current !== pc || activeSessionIdRef.current !== activeSessionId) return;
         if (event.candidate && ws?.readyState === WebSocket.OPEN) {
           ws.send(
             JSON.stringify({
@@ -567,6 +584,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       };
 
       pc.onconnectionstatechange = () => {
+        if (pcRef.current !== pc || activeSessionIdRef.current !== activeSessionId) return;
         const state = pc.connectionState;
         console.debug('[RandomVibz WebRTC] connectionState', {
           sessionId: activeSessionId,
@@ -590,6 +608,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
 
       // Crucial for iOS Safari WebKit where iceConnectionState transitions earlier than connectionState
       pc.oniceconnectionstatechange = () => {
+        if (pcRef.current !== pc || activeSessionIdRef.current !== activeSessionId) return;
         const iceState = pc.iceConnectionState;
         console.debug('[RandomVibz WebRTC] iceConnectionState', {
           sessionId: activeSessionId,
@@ -615,12 +634,15 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       );
       pendingSignalsRef.current = [];
       for (const item of bufferedForSession) {
+        if (pcRef.current !== pc || activeSessionIdRef.current !== activeSessionId) return;
         await applySignalToPeer(pc, activeSessionId, item.signal, ws);
       }
 
-      if (isInitiator) {
+      if (isInitiator && pcRef.current === pc && activeSessionIdRef.current === activeSessionId) {
         const offer = await pc.createOffer();
+        if (pcRef.current !== pc || activeSessionIdRef.current !== activeSessionId) return;
         await pc.setLocalDescription(offer);
+        if (pcRef.current !== pc || activeSessionIdRef.current !== activeSessionId) return;
         if (ws?.readyState === WebSocket.OPEN) {
           ws.send(
             JSON.stringify({

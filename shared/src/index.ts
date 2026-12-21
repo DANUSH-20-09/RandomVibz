@@ -388,6 +388,7 @@ export type ClientMessage = z.infer<typeof ClientMessage>;
 export const QueueJoinedMessage = z.object({
   type: z.literal('QUEUE_JOINED'),
   queueType: z.enum(['text', 'video']),
+  reason: z.enum(['initial', 'next', 'partner_skipped', 'partner_disconnected']).optional(),
 });
 
 export const MatchFoundMessage = z.object({
@@ -420,6 +421,8 @@ export const TextMessageReceivedMessage = z.object({
 export const PartnerDisconnectedMessage = z.object({
   type: z.literal('PARTNER_DISCONNECTED'),
   sessionId: z.string(),
+  reason: z.enum(['next', 'disconnect']).optional(),
+  requeued: z.boolean().optional(),
 });
 
 export const SessionEndedMessage = z.object({

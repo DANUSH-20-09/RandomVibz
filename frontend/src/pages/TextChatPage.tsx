@@ -92,12 +92,18 @@ export function TextChatPage() {
   const [messageInput, setMessageInput] = useState('');
   const [wsError, setWsError] = useState<string | null>(null);
   const [isStartingGuest, setIsStartingGuest] = useState(false);
+  const [isNextPending, setIsNextPending] = useState(false);
+  const [queueReason, setQueueReason] = useState<'initial' | 'next' | 'partner_skipped' | 'partner_disconnected'>('initial');
+  const [callEndedNotice, setCallEndedNotice] = useState(false);
   const [guestAdultChecked, setGuestAdultChecked] = useState(Boolean(user?.isAdult));
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [socketUserId, setSocketUserId] = useState<string | null>(null);
   const socketUserIdRef = useRef<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const nextPendingRef = useRef(false);
+  const nextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasActiveSessionRef = useRef(false);
   const {
     partnerTyping,
     setPartnerTyping,
@@ -154,8 +160,20 @@ export function TextChatPage() {
     );
   }, []);
 
+  const clearNextPending = useCallback(() => {
+    if (nextTimerRef.current) {
+      clearTimeout(nextTimerRef.current);
+      nextTimerRef.current = null;
+    }
+    nextPendingRef.current = false;
+    setIsNextPending(false);
+  }, []);
+
   const connectAndQueue = useCallback(async () => {
     setWsError(null);
+    setCallEndedNotice(false);
+    setQueueReason('initial');
+    clearNextPending();
 
     let preloadedWsToken: string | undefined;
     if (!isAuthenticated || !user?.isAdult) {
@@ -223,10 +241,17 @@ export function TextChatPage() {
               break;
 
             case 'QUEUE_JOINED':
+              clearNextPending();
+              if (msg.reason) {
+                setQueueReason(msg.reason);
+              }
               updateChatState('queued');
               break;
 
             case 'MATCH_FOUND': {
+              clearNextPending();
+              setCallEndedNotice(false);
+              hasActiveSessionRef.current = true;
               sessionIdRef.current = msg.sessionId;
               setSessionId(msg.sessionId);
               setPartner(msg.partner);
@@ -234,7 +259,7 @@ export function TextChatPage() {
               resetTyping();
               updateChatState('connected');
               appendSystemMessage(
-                `You're now chatting with ${msg.partner.displayName || msg.partner.username}. Say hello!`
+                `Stranger connected — chatting with ${msg.partner.displayName || msg.partner.username}. Say hello!`
               );
               break;
             }
@@ -259,27 +284,44 @@ export function TextChatPage() {
             }
 
             case 'PARTNER_DISCONNECTED': {
+              clearNextPending();
               resetTyping();
+              hasActiveSessionRef.current = false;
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
-              updateChatState('partner_disconnected');
-              appendSystemMessage('Stranger has disconnected. Press Next or Start (Esc) for someone new.');
+              if (msg.requeued) {
+                setMessages([]);
+                setQueueReason(msg.reason === 'next' ? 'partner_skipped' : 'partner_disconnected');
+                updateChatState('queued');
+                appendSystemMessage('Stranger disconnected. Finding a new stranger...');
+              } else {
+                updateChatState('partner_disconnected');
+                appendSystemMessage('Stranger disconnected. Press Start (Esc) for someone new.');
+              }
               break;
             }
 
             case 'SESSION_ENDED': {
+              clearNextPending();
+              const hadSession = hasActiveSessionRef.current;
+              hasActiveSessionRef.current = false;
               resetTyping();
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
               if (chatStateRef.current !== 'queued') {
+                if (hadSession) {
+                  setCallEndedNotice(true);
+                  appendSystemMessage('Chat ended — stranger left the chat.');
+                }
                 updateChatState('idle');
               }
               break;
             }
 
             case 'USER_BLOCKED': {
+              hasActiveSessionRef.current = false;
               resetTyping();
               sessionIdRef.current = null;
               setSessionId(null);
@@ -317,6 +359,7 @@ export function TextChatPage() {
 
       ws.onclose = () => {
         wsRef.current = null;
+        clearNextPending();
         if (chatStateRef.current !== 'idle' && chatStateRef.current !== 'partner_disconnected') {
           sessionIdRef.current = null;
           setSessionId(null);
@@ -325,6 +368,7 @@ export function TextChatPage() {
         }
       };
     } catch (err) {
+      clearNextPending();
       const rawMessage = err instanceof Error ? err.message : '';
       setWsError(
         /authentication required/i.test(rawMessage)
@@ -335,6 +379,7 @@ export function TextChatPage() {
     }
   }, [
     appendSystemMessage,
+    clearNextPending,
     guestAdultChecked,
     isAuthenticated,
     resetTyping,
@@ -347,13 +392,26 @@ export function TextChatPage() {
   ]);
 
   const handleNext = useCallback(() => {
+    if (nextPendingRef.current) return;
+    nextPendingRef.current = true;
+    setIsNextPending(true);
+    nextTimerRef.current = setTimeout(() => {
+      nextPendingRef.current = false;
+      setIsNextPending(false);
+      nextTimerRef.current = null;
+    }, 1200);
+
     resetTyping();
+    hasActiveSessionRef.current = false;
     const curSession = sessionIdRef.current;
     sessionIdRef.current = null;
     setSessionId(null);
     setPartner(null);
     setMessages([]);
+    setCallEndedNotice(false);
+    setQueueReason('next');
     updateChatState('queued');
+    appendSystemMessage('Finding a new stranger...');
 
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       if (curSession) {
@@ -367,12 +425,15 @@ export function TextChatPage() {
         sendJoinTextQueue(wsRef.current);
       }
     } else {
+      clearNextPending();
       void connectAndQueue();
     }
-  }, [connectAndQueue, resetTyping, sendJoinTextQueue, updateChatState]);
+  }, [appendSystemMessage, clearNextPending, connectAndQueue, resetTyping, sendJoinTextQueue, updateChatState]);
 
   const handleEndChat = useCallback(() => {
+    clearNextPending();
     resetTyping();
+    hasActiveSessionRef.current = false;
     const curSession = sessionIdRef.current;
     sessionIdRef.current = null;
     setSessionId(null);
@@ -385,9 +446,10 @@ export function TextChatPage() {
         wsRef.current.send(JSON.stringify({ type: 'LEAVE_QUEUE' }));
       }
     }
+    setCallEndedNotice(true);
     updateChatState('idle');
-    appendSystemMessage('Chat ended. Press Start (Esc) whenever you are ready to match again.');
-  }, [appendSystemMessage, resetTyping, updateChatState]);
+    appendSystemMessage('Call ended. Press Start (Esc) whenever you are ready to match again.');
+  }, [appendSystemMessage, clearNextPending, resetTyping, updateChatState]);
 
   const handlePrimaryEscAction = useCallback(() => {
     const cur = chatStateRef.current;
@@ -490,17 +552,25 @@ export function TextChatPage() {
     if (wsError) return wsError;
     switch (chatState) {
       case 'connecting_ws':
-        return 'Connecting to RandomVibz chat server...';
+        return 'Connecting...';
       case 'queued':
+        if (queueReason === 'partner_skipped' || queueReason === 'partner_disconnected') {
+          return 'Stranger disconnected — Finding a new stranger...';
+        }
+        if (queueReason === 'next') {
+          return 'Finding a new stranger...';
+        }
         return language
-          ? `Finding a ${LANGUAGE_OPTIONS.find((l) => l.code === language)?.label || language} text partner...`
-          : 'Looking for someone you can chat with...';
+          ? `Finding a ${LANGUAGE_OPTIONS.find((l) => l.code === language)?.label || language} stranger...`
+          : 'Finding a new stranger...';
       case 'connected':
-        return `You're now chatting with ${partner?.displayName || partner?.username || 'Stranger'}`;
+        return `Connected — Stranger connected (${partner?.displayName || partner?.username || 'Stranger'})`;
       case 'partner_disconnected':
-        return 'Stranger has disconnected. Press Next or Start (Esc) for someone new.';
+        return 'Stranger disconnected. Press Start (Esc) for someone new.';
       default:
-        return 'Press Start (or Esc) to begin a private one-to-one text chat.';
+        return callEndedNotice
+          ? 'Call ended — press Start (Esc) to match again.'
+          : 'Press Start (or Esc) to begin a private one-to-one text chat.';
     }
   })();
 
@@ -776,7 +846,7 @@ export function TextChatPage() {
           <form onSubmit={handleSendMessage} className="flex items-stretch gap-2">
             <button
               type="button"
-              disabled={isStartingGuest}
+              disabled={isStartingGuest || isNextPending}
               onClick={handlePrimaryEscAction}
               className={cn(
                 'min-w-[88px] sm:min-w-[100px] px-3.5 py-2.5 rounded-2xl flex flex-col items-center justify-center leading-tight font-display font-bold transition-all shrink-0 disabled:opacity-60',

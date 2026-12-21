@@ -39,6 +39,7 @@ vi.mock('@prisma/client', () => {
         create: vi.fn(),
         findUnique: vi.fn(),
         update: vi.fn(),
+        updateMany: vi.fn(),
       },
       membershipConfig: {
         findUnique: vi.fn(),
@@ -263,5 +264,87 @@ describe('MatchingService', () => {
     } finally {
       nowSpy.mockRestore();
     }
+  });
+
+  it('prevents immediate rematch after markSkippedPair while still matching newly joined 3rd strangers and preserving concurrent queue state on endSession', async () => {
+    const kv = new Map<string, string>();
+    const zsets = new Map<string, string[]>();
+
+    mockRedis.get.mockImplementation(async (key: string) => kv.get(key) ?? null);
+    mockRedis.set.mockImplementation(async (key: string, val: string, _ex?: string, _ttl?: number, nx?: string) => {
+      if (nx === 'NX' && kv.has(key)) return null;
+      kv.set(key, val);
+      return 'OK';
+    });
+    mockRedis.del.mockImplementation(async (...keys: string[]) => {
+      for (const k of keys) kv.delete(k);
+      return 1;
+    });
+    mockRedis.zadd.mockImplementation(async (key: string, _score: number, member: string) => {
+      const arr = zsets.get(key) || [];
+      if (!arr.includes(member)) arr.push(member);
+      zsets.set(key, arr);
+      return 1;
+    });
+    mockRedis.zrem.mockImplementation(async (key: string, member: string) => {
+      const arr = zsets.get(key) || [];
+      zsets.set(key, arr.filter((m) => m !== member));
+      return 1;
+    });
+    mockRedis.zrange.mockImplementation(async (key: string) => [...(zsets.get(key) || [])]);
+    mockRedis.smembers.mockResolvedValue([]);
+
+    mockPrisma.user.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      username: where.id,
+      displayName: where.id,
+      country: 'US',
+      language: 'en',
+      isActive: true,
+      isSuspended: false,
+      isAdult: true,
+      allowRandomMatch: true,
+      membership: null,
+    }));
+    mockPrisma.videoSession.create.mockResolvedValue({ id: 'vid-s1' });
+    mockPrisma.videoSession.findUnique.mockResolvedValue({
+      user1Id: 'user-a',
+      user2Id: 'user-b',
+      status: 'ACTIVE',
+      connectedAt: null,
+    });
+    mockPrisma.videoSession.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    mockPrisma.user.updateMany.mockResolvedValue({ count: 2 });
+
+    await matchingService.joinQueue('user-a', { language: 'en' }, true);
+    await matchingService.joinQueue('user-b', { language: 'en' }, true);
+    const firstMatch = await matchingService.findMatch('user-a', { language: 'en' }, true);
+    expect(firstMatch?.partnerId).toBe('user-b');
+
+    // User A skips User B cleanly; simultaneous endSession from User B sees count=0 and does not double-end
+    const wonPartner = await matchingService.endSession('vid-s1', true, 'user-a');
+    expect(wonPartner).toBe('user-b');
+    await matchingService.markSkippedPair('user-a', 'user-b');
+
+    await matchingService.joinQueue('user-a', { language: 'en' }, true);
+    await matchingService.joinQueue('user-b', { language: 'en' }, true);
+    // Simulate B's delayed concurrent endSession arriving AFTER B already re-queued:
+    const lostPartner = await matchingService.endSession('vid-s1', true, 'user-b');
+    expect(lostPartner).toBeNull();
+    expect(kv.get('user:active:user-b')).toBe('queued');
+
+    // Alone in queue right after skip -> A does not immediately rematch B
+    const immediateRematch = await matchingService.findMatch('user-a', { language: 'en' }, true);
+    expect(immediateRematch).toBeNull();
+
+    // New stranger C joins while A is searching -> A connects with C immediately
+    mockPrisma.videoSession.create.mockResolvedValue({ id: 'vid-s2' });
+    await matchingService.joinQueue('user-c', { language: 'en' }, true);
+    const matchWithC = await matchingService.findMatch('user-a', { language: 'en' }, true);
+    expect(matchWithC).not.toBeNull();
+    expect(matchWithC?.partnerId).toBe('user-c');
+    expect(matchWithC?.sessionId).toBe('vid-s2');
   });
 });

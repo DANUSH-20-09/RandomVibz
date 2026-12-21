@@ -25,6 +25,7 @@ interface AuthenticatedWebSocket extends WebSocket {
   activeSessionId?: string;
   activeMode?: 'text' | 'video';
   presenceId?: string;
+  isTransitioning?: boolean;
   matchRetryTimer?: ReturnType<typeof setInterval>;
   messageTimestamps?: number[];
 }
@@ -43,18 +44,49 @@ const SIGNAL_TYPE_MAP: Record<'offer' | 'answer' | 'ice-candidate' | 'end', Sign
 
 const activeVideoPeers = new Map<string, { user1Id: string; user2Id: string }>();
 
+async function requeuePartnerAutomatically(
+  ws: AuthenticatedWebSocket,
+  userId: string,
+  reason: 'partner_skipped' | 'partner_disconnected',
+  matchingService: MatchingService,
+  savedPreferences: Map<string, SavedQueuePref>,
+  pubsub: PubSubService
+) {
+  if (ws.readyState !== WebSocket.OPEN || ws.activeSessionId || ws.isTransitioning) {
+    return;
+  }
+
+  ws.isTransitioning = true;
+  try {
+    const pref = savedPreferences.get(userId) ?? {
+      preferences: {},
+      isVideo: ws.activeMode === 'video',
+    };
+    const sanitized = await matchingService.joinQueue(userId, pref.preferences, pref.isVideo);
+    if (ws.readyState !== WebSocket.OPEN) {
+      await matchingService.leaveQueue(userId);
+      return;
+    }
+    ws.activeMode = pref.isVideo ? 'video' : 'text';
+    send(ws, {
+      type: 'QUEUE_JOINED',
+      queueType: pref.isVideo ? 'video' : 'text',
+      reason,
+    });
+    await attemptMatch(ws, userId, sanitized, pref.isVideo, matchingService, pubsub);
+  } catch (err) {
+    logger.warn({ err, userId }, 'Auto-requeue after partner skip/disconnect skipped');
+  } finally {
+    ws.isTransitioning = false;
+  }
+}
+
 function setupPubSubListeners(
   pubsub: PubSubService,
+  matchingService: MatchingService,
   activeConnections: Map<string, AuthenticatedWebSocket>,
   savedPreferences: Map<string, SavedQueuePref>
 ) {
-  const sendToUser = (targetUserId: string, msg: ServerMessage) => {
-    const ws = activeConnections.get(targetUserId);
-    if (ws) {
-      send(ws, msg);
-    }
-  };
-
   void pubsub.subscribe(PUBSUB_CHANNELS.MATCH_FOUND, (payload) => {
     const data = payload as {
       sessionId: string;
@@ -73,7 +105,8 @@ function setupPubSubListeners(
     }
 
     const ws = activeConnections.get(data.targetUserId);
-    if (ws) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      if (ws.activeSessionId === data.sessionId) return;
       clearMatchRetryTimer(ws);
       ws.activeSessionId = data.sessionId;
       ws.activeMode = data.isVideo ? 'video' : 'text';
@@ -94,7 +127,7 @@ function setupPubSubListeners(
       message: { id: string; senderId: string; content: string; createdAt: string };
     };
     const ws = activeConnections.get(data.recipientId);
-    if (ws && (!ws.activeSessionId || ws.activeSessionId === data.sessionId)) {
+    if (ws && ws.activeSessionId === data.sessionId) {
       send(ws, {
         type: 'TEXT_MESSAGE',
         sessionId: data.sessionId,
@@ -111,7 +144,7 @@ function setupPubSubListeners(
       signal: { type: 'offer' | 'answer' | 'ice-candidate' | 'end'; payload: unknown };
     };
     const ws = activeConnections.get(data.recipientId);
-    if (ws && (!ws.activeSessionId || ws.activeSessionId === data.sessionId)) {
+    if (ws && ws.activeSessionId === data.sessionId) {
       send(ws, {
         type: 'VIDEO_SIGNAL',
         sessionId: data.sessionId,
@@ -123,12 +156,12 @@ function setupPubSubListeners(
 
   void pubsub.subscribe(PUBSUB_CHANNELS.SESSION_END, (payload) => {
     const data = payload as { sessionId: string; recipientId: string };
+    activeVideoPeers.delete(data.sessionId);
     const ws = activeConnections.get(data.recipientId);
-    if (ws) {
-      if (ws.activeSessionId === data.sessionId) {
-        ws.activeSessionId = undefined;
-      }
-      sendToUser(data.recipientId, {
+    if (ws && ws.activeSessionId === data.sessionId) {
+      clearMatchRetryTimer(ws);
+      ws.activeSessionId = undefined;
+      send(ws, {
         type: 'SESSION_ENDED',
         sessionId: data.sessionId,
       });
@@ -136,23 +169,46 @@ function setupPubSubListeners(
   });
 
   void pubsub.subscribe(PUBSUB_CHANNELS.PARTNER_DISCONNECTED, (payload) => {
-    const data = payload as { sessionId: string; recipientId: string };
+    const data = payload as {
+      sessionId: string;
+      recipientId: string;
+      reason?: 'next' | 'disconnect';
+      requeue?: boolean;
+    };
+    activeVideoPeers.delete(data.sessionId);
     const ws = activeConnections.get(data.recipientId);
-    if (ws) {
-      if (ws.activeSessionId === data.sessionId) {
-        ws.activeSessionId = undefined;
-      }
-      sendToUser(data.recipientId, {
-        type: 'PARTNER_DISCONNECTED',
-        sessionId: data.sessionId,
-      });
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+    // Ignore stale disconnects if partner already clicked NEXT or ended the session locally
+    if (ws.activeSessionId !== data.sessionId) {
+      return;
+    }
+
+    clearMatchRetryTimer(ws);
+    ws.activeSessionId = undefined;
+    send(ws, {
+      type: 'PARTNER_DISCONNECTED',
+      sessionId: data.sessionId,
+      reason: data.reason,
+      requeued: Boolean(data.requeue),
+    });
+
+    if (data.requeue) {
+      void requeuePartnerAutomatically(
+        ws,
+        data.recipientId,
+        data.reason === 'next' ? 'partner_skipped' : 'partner_disconnected',
+        matchingService,
+        savedPreferences,
+        pubsub
+      );
     }
   });
 
   void pubsub.subscribe(PUBSUB_CHANNELS.TYPING, (payload) => {
     const data = payload as { sessionId: string; recipientId: string; isTyping: boolean };
     const ws = activeConnections.get(data.recipientId);
-    if (ws && (!ws.activeSessionId || ws.activeSessionId === data.sessionId)) {
+    if (ws && ws.activeSessionId === data.sessionId) {
       send(ws, {
         type: 'PARTNER_TYPING',
         sessionId: data.sessionId,
@@ -160,9 +216,6 @@ function setupPubSubListeners(
       });
     }
   });
-
-  // Keep savedPreferences cleanly accessible if instance handles local state
-  void savedPreferences;
 }
 
 export function setupWebSocket(app: FastifyInstance) {
@@ -203,7 +256,7 @@ export function setupWebSocket(app: FastifyInstance) {
     app.decorate('getOnlineCount', computeOnlineCount);
   }
 
-  setupPubSubListeners(pubsub, activeConnections, savedPreferences);
+  setupPubSubListeners(pubsub, matchingService, activeConnections, savedPreferences);
 
   app.register(async function wsRoutes(fastify) {
     // Public lightweight WebSocket stream for instant online user counter updates
@@ -558,12 +611,17 @@ async function handleMessage(
       await handleNextUser(ws, message.sessionId, fastify, matchingService, savedPreferences, pubsub);
       break;
 
-    case 'END_SESSION':
+    case 'END_SESSION': {
       clearMatchRetryTimer(ws);
-      await endSessionAndNotify(ws.activeSessionId || message.sessionId, ws.userId!, false, fastify, matchingService, pubsub);
+      const targetSession = ws.activeSessionId || message.sessionId;
       ws.activeSessionId = undefined;
-      send(ws, { type: 'SESSION_ENDED', sessionId: message.sessionId });
+      await matchingService.leaveQueue(ws.userId!);
+      if (targetSession) {
+        await endSessionAndNotify(targetSession, ws.userId!, 'ended', fastify, matchingService, pubsub);
+      }
+      send(ws, { type: 'SESSION_ENDED', sessionId: targetSession || message.sessionId });
       break;
+    }
 
     case 'VIDEO_SIGNAL':
       await handleVideoSignal(ws, message, fastify, pubsub);
@@ -610,7 +668,11 @@ async function handleJoinQueue(
     savedPreferences.set(userId, { preferences: sanitized, isVideo });
     ws.activeMode = isVideo ? 'video' : 'text';
 
-    send(ws, { type: 'QUEUE_JOINED', queueType: isVideo ? 'video' : 'text' });
+    send(ws, {
+      type: 'QUEUE_JOINED',
+      queueType: isVideo ? 'video' : 'text',
+      reason: 'initial',
+    });
 
     await attemptMatch(ws, userId, sanitized, isVideo, matchingService, pubsub);
   } catch (err) {
@@ -692,7 +754,7 @@ function startMatchRetryTimer(
 ) {
   if (ws.matchRetryTimer) return;
   ws.matchRetryTimer = setInterval(async () => {
-    if (ws.readyState !== WebSocket.OPEN || ws.activeSessionId) {
+    if (ws.readyState !== WebSocket.OPEN || ws.activeSessionId || ws.isTransitioning) {
       clearMatchRetryTimer(ws);
       return;
     }
@@ -779,6 +841,9 @@ async function handleTextMessage(
   pubsub: PubSubService
 ) {
   const userId = ws.userId!;
+  if (!ws.activeSessionId || ws.activeSessionId !== message.sessionId) {
+    return;
+  }
   const now = Date.now();
   const recent = (ws.messageTimestamps ?? []).filter((ts) => now - ts < 10_000);
   if (recent.length >= 20) {
@@ -875,33 +940,46 @@ async function handleNextUser(
   savedPreferences: Map<string, SavedQueuePref>,
   pubsub: PubSubService
 ) {
-  const userId = ws.userId!;
-  const targetSession = ws.activeSessionId || sessionId;
+  if (ws.isTransitioning) return;
+  ws.isTransitioning = true;
 
-  if (targetSession) {
-    await endSessionAndNotify(targetSession, userId, true, fastify, matchingService, pubsub);
-  }
+  const userId = ws.userId!;
+  clearMatchRetryTimer(ws);
+
+  const targetSession = ws.activeSessionId || sessionId;
+  // Clear synchronously before async DB/Redis work so stale signals/disconnects for targetSession drop immediately
   ws.activeSessionId = undefined;
 
-  const pref = savedPreferences.get(userId) ?? {
-    preferences: {},
-    isVideo: ws.activeMode === 'video',
-  };
-
   try {
+    if (targetSession) {
+      await endSessionAndNotify(targetSession, userId, 'next', fastify, matchingService, pubsub);
+    }
+
+    const pref = savedPreferences.get(userId) ?? {
+      preferences: {},
+      isVideo: ws.activeMode === 'video',
+    };
+
     const sanitized = await matchingService.joinQueue(userId, pref.preferences, pref.isVideo);
-    send(ws, { type: 'QUEUE_JOINED', queueType: pref.isVideo ? 'video' : 'text' });
+    ws.activeMode = pref.isVideo ? 'video' : 'text';
+    send(ws, {
+      type: 'QUEUE_JOINED',
+      queueType: pref.isVideo ? 'video' : 'text',
+      reason: 'next',
+    });
     await attemptMatch(ws, userId, sanitized, pref.isVideo, matchingService, pubsub);
   } catch (err) {
     logger.error({ err, userId }, 'Failed to re-enter queue after Next');
     send(ws, { type: 'ERROR', code: 'QUEUE_ERROR', message: 'Unable to find next user right now' });
+  } finally {
+    ws.isTransitioning = false;
   }
 }
 
 async function endSessionAndNotify(
   sessionId: string,
   userId: string,
-  disconnectedStyle: boolean,
+  reason: 'next' | 'disconnect' | 'ended',
   fastify: FastifyInstance,
   matchingService: MatchingService,
   pubsub: PubSubService
@@ -921,21 +999,30 @@ async function endSessionAndNotify(
     : null;
 
   const session = videoSession || textSession;
-  if (!session) return;
+  if (!session || session.status === SessionStatus.ENDED) return;
   if (session.user1Id !== userId && session.user2Id !== userId) return;
 
-  const partnerId = session.user1Id === userId ? session.user2Id : session.user1Id;
   activeVideoPeers.delete(sessionId);
-  await matchingService.endSession(sessionId, Boolean(videoSession), userId);
+  const partnerId = await matchingService.endSession(sessionId, Boolean(videoSession), userId);
+  if (!partnerId) return;
 
-  const channel = disconnectedStyle
-    ? PUBSUB_CHANNELS.PARTNER_DISCONNECTED
-    : PUBSUB_CHANNELS.SESSION_END;
+  if (reason === 'next' || reason === 'disconnect') {
+    await matchingService.markSkippedPair(userId, partnerId);
+  }
 
-  await pubsub.publish(channel, {
-    sessionId,
-    recipientId: partnerId,
-  });
+  if (reason === 'ended') {
+    await pubsub.publish(PUBSUB_CHANNELS.SESSION_END, {
+      sessionId,
+      recipientId: partnerId,
+    });
+  } else {
+    await pubsub.publish(PUBSUB_CHANNELS.PARTNER_DISCONNECTED, {
+      sessionId,
+      recipientId: partnerId,
+      reason,
+      requeue: true,
+    });
+  }
 }
 
 async function handleVideoSignal(
@@ -945,6 +1032,9 @@ async function handleVideoSignal(
   pubsub: PubSubService
 ) {
   const userId = ws.userId!;
+  if (!ws.activeSessionId || ws.activeSessionId !== message.sessionId) {
+    return;
+  }
 
   let participants = activeVideoPeers.get(message.sessionId);
   if (!participants) {
@@ -954,7 +1044,6 @@ async function handleVideoSignal(
     });
 
     if (!session || session.status === SessionStatus.ENDED) {
-      send(ws, { type: 'ERROR', code: 'SESSION_NOT_FOUND', message: 'Video session is not active' });
       return;
     }
     participants = { user1Id: session.user1Id, user2Id: session.user2Id };
@@ -1085,7 +1174,7 @@ async function handleDisconnect(
   const sessionId =
     ws.activeSessionId || (await fastify.redis.get(`user:active:${userId}`));
   if (sessionId && sessionId !== 'none' && sessionId !== 'queued') {
-    await endSessionAndNotify(sessionId, userId, true, fastify, matchingService, pubsub);
+    await endSessionAndNotify(sessionId, userId, 'disconnect', fastify, matchingService, pubsub);
   }
 
   await fastify.prisma.user
