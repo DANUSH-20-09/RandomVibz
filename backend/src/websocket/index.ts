@@ -52,6 +52,7 @@ async function requeuePartnerAutomatically(
   reason: 'partner_skipped' | 'partner_disconnected',
   matchingService: MatchingService,
   savedPreferences: Map<string, SavedQueuePref>,
+  activeConnections: Map<string, AuthenticatedWebSocket>,
   pubsub: PubSubService
 ) {
   if (ws.readyState !== WebSocket.OPEN || ws.activeSessionId || ws.isTransitioning) {
@@ -75,7 +76,7 @@ async function requeuePartnerAutomatically(
       queueType: pref.isVideo ? 'video' : 'text',
       reason,
     });
-    await attemptMatch(ws, userId, sanitized, pref.isVideo, matchingService, pubsub);
+    await attemptMatch(ws, userId, sanitized, pref.isVideo, matchingService, activeConnections, pubsub);
   } catch (err) {
     logger.warn({ err, userId }, 'Auto-requeue after partner skip/disconnect skipped');
   } finally {
@@ -202,6 +203,7 @@ function setupPubSubListeners(
         data.reason === 'next' ? 'partner_skipped' : 'partner_disconnected',
         matchingService,
         savedPreferences,
+        activeConnections,
         pubsub
       );
     }
@@ -590,11 +592,11 @@ async function handleMessage(
     }
 
     case 'JOIN_TEXT_QUEUE':
-      await handleJoinQueue(ws, message.preferences, false, fastify, matchingService, savedPreferences, pubsub);
+      await handleJoinQueue(ws, message.preferences, false, fastify, matchingService, savedPreferences, activeConnections, pubsub);
       break;
 
     case 'JOIN_VIDEO_QUEUE':
-      await handleJoinQueue(ws, message.preferences, true, fastify, matchingService, savedPreferences, pubsub);
+      await handleJoinQueue(ws, message.preferences, true, fastify, matchingService, savedPreferences, activeConnections, pubsub);
       break;
 
     case 'LEAVE_QUEUE':
@@ -623,6 +625,7 @@ async function handleMessage(
         fastify,
         matchingService,
         savedPreferences,
+        activeConnections,
         pubsub
       );
       break;
@@ -640,7 +643,7 @@ async function handleMessage(
     }
 
     case 'VIDEO_SIGNAL':
-      await handleVideoSignal(ws, message, fastify, pubsub);
+      await handleVideoSignal(ws, message, fastify, activeConnections, pubsub);
       break;
 
     case 'REPORT_USER':
@@ -668,6 +671,7 @@ async function handleJoinQueue(
   fastify: FastifyInstance,
   matchingService: MatchingService,
   savedPreferences: Map<string, SavedQueuePref>,
+  activeConnections: Map<string, AuthenticatedWebSocket>,
   pubsub: PubSubService
 ) {
   const userId = ws.userId!;
@@ -706,7 +710,7 @@ async function handleJoinQueue(
       reason: 'initial',
     });
 
-    await attemptMatch(ws, userId, sanitized, isVideo, matchingService, pubsub);
+    await attemptMatch(ws, userId, sanitized, isVideo, matchingService, activeConnections, pubsub);
   } catch (err) {
     const code = err instanceof Error ? err.message : 'QUEUE_ERROR';
     if (code === 'USER_ALREADY_IN_SESSION') {
@@ -730,33 +734,14 @@ async function handleJoinQueue(
   }
 }
 
-async function attemptMatch(
+async function deliverMatchToPeers(
   callerWs: AuthenticatedWebSocket,
   userId: string,
-  preferences: MatchPreferences,
+  match: NonNullable<Awaited<ReturnType<MatchingService['findMatch']>>>,
   isVideo: boolean,
-  matchingService: MatchingService,
+  activeConnections: Map<string, AuthenticatedWebSocket>,
   pubsub: PubSubService
 ) {
-  const match = await matchingService.findMatch(userId, preferences, isVideo);
-  if (!match) {
-    startMatchRetryTimer(callerWs, userId, preferences, isVideo, matchingService, pubsub);
-    return;
-  }
-
-  clearMatchRetryTimer(callerWs);
-  callerWs.activeSessionId = match.sessionId;
-  callerWs.activeMode = isVideo ? 'video' : 'text';
-
-  // Caller initiates WebRTC offer (`isInitiator: true`)
-  send(callerWs, {
-    type: 'MATCH_FOUND',
-    sessionId: match.sessionId,
-    partner: match.partnerProfile,
-    isVideo,
-    isInitiator: true,
-  });
-
   if (isVideo) {
     activeVideoPeers.set(match.sessionId, {
       user1Id: userId,
@@ -764,15 +749,59 @@ async function attemptMatch(
     });
   }
 
-  // Notify partner across local or sibling instance (`isInitiator: false`)
-  await pubsub.publish(PUBSUB_CHANNELS.MATCH_FOUND, {
+  // Deliver MATCH_FOUND to the partner first (synchronously when on the same instance)
+  // so `partnerWs.activeSessionId` is guaranteed set before the initiator sends SDP offer/ICE.
+  const localPartnerWs = activeConnections.get(match.partnerId);
+  if (localPartnerWs && localPartnerWs.readyState === WebSocket.OPEN) {
+    clearMatchRetryTimer(localPartnerWs);
+    localPartnerWs.activeSessionId = match.sessionId;
+    localPartnerWs.activeMode = isVideo ? 'video' : 'text';
+    send(localPartnerWs, {
+      type: 'MATCH_FOUND',
+      sessionId: match.sessionId,
+      partner: match.callerProfile,
+      isVideo,
+      isInitiator: false,
+    });
+  } else {
+    await pubsub.publish(PUBSUB_CHANNELS.MATCH_FOUND, {
+      sessionId: match.sessionId,
+      targetUserId: match.partnerId,
+      callerId: userId,
+      partnerProfile: match.callerProfile,
+      isVideo,
+      isInitiator: false,
+    });
+  }
+
+  callerWs.activeSessionId = match.sessionId;
+  callerWs.activeMode = isVideo ? 'video' : 'text';
+  send(callerWs, {
+    type: 'MATCH_FOUND',
     sessionId: match.sessionId,
-    targetUserId: match.partnerId,
-    callerId: userId,
-    partnerProfile: match.callerProfile,
+    partner: match.partnerProfile,
     isVideo,
-    isInitiator: false,
+    isInitiator: true,
   });
+}
+
+async function attemptMatch(
+  callerWs: AuthenticatedWebSocket,
+  userId: string,
+  preferences: MatchPreferences,
+  isVideo: boolean,
+  matchingService: MatchingService,
+  activeConnections: Map<string, AuthenticatedWebSocket>,
+  pubsub: PubSubService
+) {
+  const match = await matchingService.findMatch(userId, preferences, isVideo);
+  if (!match) {
+    startMatchRetryTimer(callerWs, userId, preferences, isVideo, matchingService, activeConnections, pubsub);
+    return;
+  }
+
+  clearMatchRetryTimer(callerWs);
+  await deliverMatchToPeers(callerWs, userId, match, isVideo, activeConnections, pubsub);
 }
 
 function clearMatchRetryTimer(ws: AuthenticatedWebSocket) {
@@ -788,6 +817,7 @@ function startMatchRetryTimer(
   preferences: MatchPreferences,
   isVideo: boolean,
   matchingService: MatchingService,
+  activeConnections: Map<string, AuthenticatedWebSocket>,
   pubsub: PubSubService
 ) {
   if (ws.matchRetryTimer) return;
@@ -806,32 +836,7 @@ function startMatchRetryTimer(
       if (!match) return;
 
       clearMatchRetryTimer(ws);
-      ws.activeSessionId = match.sessionId;
-      ws.activeMode = isVideo ? 'video' : 'text';
-
-      send(ws, {
-        type: 'MATCH_FOUND',
-        sessionId: match.sessionId,
-        partner: match.partnerProfile,
-        isVideo,
-        isInitiator: true,
-      });
-
-      if (isVideo) {
-        activeVideoPeers.set(match.sessionId, {
-          user1Id: userId,
-          user2Id: match.partnerId,
-        });
-      }
-
-      await pubsub.publish(PUBSUB_CHANNELS.MATCH_FOUND, {
-        sessionId: match.sessionId,
-        targetUserId: match.partnerId,
-        callerId: userId,
-        partnerProfile: match.callerProfile,
-        isVideo,
-        isInitiator: false,
-      });
+      await deliverMatchToPeers(ws, userId, match, isVideo, activeConnections, pubsub);
     } catch (err) {
       logger.debug({ err, userId }, 'Match sweep tick skipped cleanly');
     }
@@ -977,6 +982,7 @@ async function handleNextUser(
   fastify: FastifyInstance,
   matchingService: MatchingService,
   savedPreferences: Map<string, SavedQueuePref>,
+  activeConnections: Map<string, AuthenticatedWebSocket>,
   pubsub: PubSubService
 ) {
   if (ws.isTransitioning) return;
@@ -1015,7 +1021,7 @@ async function handleNextUser(
       queueType: isVideo ? 'video' : 'text',
       reason: 'next',
     });
-    await attemptMatch(ws, userId, sanitized, isVideo, matchingService, pubsub);
+    await attemptMatch(ws, userId, sanitized, isVideo, matchingService, activeConnections, pubsub);
   } catch (err) {
     logger.error({ err, userId }, 'Failed to re-enter queue after Next');
     send(ws, { type: 'ERROR', code: 'QUEUE_ERROR', message: 'Unable to find next user right now' });
@@ -1107,6 +1113,7 @@ async function handleVideoSignal(
   ws: AuthenticatedWebSocket,
   message: Extract<ClientMessage, { type: 'VIDEO_SIGNAL' }>,
   fastify: FastifyInstance,
+  activeConnections: Map<string, AuthenticatedWebSocket>,
   pubsub: PubSubService
 ) {
   const userId = ws.userId!;
@@ -1135,13 +1142,23 @@ async function handleVideoSignal(
 
   const partnerId = participants.user1Id === userId ? participants.user2Id : participants.user1Id;
 
-  // Relay WebRTC offer / answer / ICE immediately over Redis without waiting for Postgres writes
-  await pubsub.publish(PUBSUB_CHANNELS.VIDEO_SIGNAL, {
-    sessionId: message.sessionId,
-    recipientId: partnerId,
-    fromUserId: userId,
-    signal: message.signal,
-  });
+  // Relay WebRTC offer / answer / ICE immediately in-memory when both peers share this instance
+  const localPartnerWs = activeConnections.get(partnerId);
+  if (localPartnerWs && localPartnerWs.readyState === WebSocket.OPEN && localPartnerWs.activeSessionId === message.sessionId) {
+    send(localPartnerWs, {
+      type: 'VIDEO_SIGNAL',
+      sessionId: message.sessionId,
+      fromUserId: userId,
+      signal: message.signal,
+    });
+  } else {
+    await pubsub.publish(PUBSUB_CHANNELS.VIDEO_SIGNAL, {
+      sessionId: message.sessionId,
+      recipientId: partnerId,
+      fromUserId: userId,
+      signal: message.signal,
+    });
+  }
 
   // Record SDP/session transitions asynchronously so remote DB RTT never stalls ICE gathering
   if (message.signal.type !== 'ice-candidate') {

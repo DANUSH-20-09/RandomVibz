@@ -348,7 +348,7 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
           !user?.isAdult ||
           (!user?.username?.startsWith('guest_') && !isPlusActive && !isMembershipSession)) && (
           <TurnstileWidget
-            appearance="interaction-only"
+            appearance="always"
             size="flexible"
             resetKey={turnstileResetKey}
             onToken={setTurnstileToken}

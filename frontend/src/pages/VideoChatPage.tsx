@@ -1185,7 +1185,7 @@ export function VideoChatPage() {
                   )}
                 </div>
                 <TurnstileWidget
-                  appearance="interaction-only"
+                  appearance="always"
                   size="compact"
                   resetKey={turnstileResetKey}
                   onToken={(tok) => {

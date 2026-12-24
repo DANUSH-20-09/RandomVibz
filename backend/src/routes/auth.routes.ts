@@ -115,6 +115,45 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     },
   }));
 
+  // Verify Cloudflare Turnstile challenge for any browser/session without disturbing Plus sessions
+  app.post<{ Body: { turnstileToken?: string } }>(
+    '/api/auth/verify-human',
+    async (request, reply) => {
+      const ipKey = hashIpAddress(request.ip) || 'unknown';
+      const rate = await consumeRateLimit({
+        redis: app.redis,
+        key: `auth:human:${ipKey}`,
+        max: 20,
+        windowSeconds: 60,
+      });
+      if (!rate.allowed) {
+        return reply.status(429).send({
+          success: false,
+          error: {
+            code: 'RATE_LIMIT_EXCEEDED',
+            message: `Too many verification attempts. Try again in ${rate.retryAfterSeconds}s.`,
+          },
+        });
+      }
+
+      const turnstile = await verifyTurnstileToken({
+        token: request.body?.turnstileToken,
+        remoteIp: request.ip,
+      });
+      if (!turnstile.success) {
+        return reply.status(turnstile.code === 'TURNSTILE_NOT_CONFIGURED' ? 503 : 403).send({
+          success: false,
+          error: {
+            code: turnstile.code || 'TURNSTILE_FAILED',
+            message: turnstile.message || 'Human verification failed.',
+          },
+        });
+      }
+
+      return { success: true, data: { verifiedHuman: true } };
+    }
+  );
+
   // Instant 18+ Guest Session verified by Cloudflare Turnstile (zero third-party cookies needed)
   app.post<{ Body: GuestAuthInput }>(
     '/api/auth/guest',
@@ -161,7 +200,12 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         try {
           const decoded = jwt.verify(existingToken, config.JWT_SECRET) as { sub: string };
           const found = await app.prisma.user.findUnique({ where: { id: decoded.sub } });
-          if (found && found.isActive && !found.isSuspended) {
+          if (
+            found &&
+            found.isActive &&
+            !found.isSuspended &&
+            found.email.endsWith('@guest.randomvibz.local')
+          ) {
             user = await app.prisma.user.update({
               where: { id: found.id },
               data: {

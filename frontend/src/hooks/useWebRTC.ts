@@ -75,48 +75,10 @@ export function formatMediaPermissionError(err: unknown): string {
   return 'Unable to access your camera or microphone. Check device permissions and tap Retry.';
 }
 
-/**
- * Orders H.264 and VP8 codecs first when supported by RTCRtpTransceiver so iOS Safari
- * negotiates smoothly with desktop/Android without breaking default fallback codecs.
- */
-function preferCompatibleVideoCodecs(pc: RTCPeerConnection) {
-  try {
-    if (typeof RTCRtpSender === 'undefined' || typeof RTCRtpSender.getCapabilities !== 'function') {
-      return;
-    }
-    const videoCaps = RTCRtpSender.getCapabilities('video');
-    if (!videoCaps?.codecs?.length) return;
-
-    const h264: typeof videoCaps.codecs = [];
-    const vp8: typeof videoCaps.codecs = [];
-    const rest: typeof videoCaps.codecs = [];
-
-    for (const codec of videoCaps.codecs) {
-      const mime = codec.mimeType.toLowerCase();
-      if (mime === 'video/h264') {
-        h264.push(codec);
-      } else if (mime === 'video/vp8') {
-        vp8.push(codec);
-      } else {
-        rest.push(codec);
-      }
-    }
-
-    const isAppleWebKit =
-      typeof navigator !== 'undefined' &&
-      /iPad|iPhone|iPod/.test(navigator.userAgent);
-    const ordered = isAppleWebKit ? [...h264, ...vp8, ...rest] : [...vp8, ...h264, ...rest];
-    for (const transceiver of pc.getTransceivers()) {
-      if (
-        (transceiver.sender?.track?.kind === 'video' || transceiver.receiver?.track?.kind === 'video') &&
-        typeof transceiver.setCodecPreferences === 'function'
-      ) {
-        transceiver.setCodecPreferences(ordered);
-      }
-    }
-  } catch {
-    // Keep default SDP codec negotiation intact on browsers without setCodecPreferences support
-  }
+function buildNegotiationCompatiblePeer(pc: RTCPeerConnection) {
+  // Let Chrome Desktop and iOS Safari negotiate H.264 / VP8 and RTX payload types natively
+  // rather than stripping codecs via manual setCodecPreferences ordering.
+  void pc;
 }
 
 export interface UseWebRTCOptions {
@@ -378,11 +340,11 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     void fetchIceServers();
   }, [fetchIceServers]);
 
-  const sendIceRestartOfferIfInitiator = useCallback(
-    async (pc: RTCPeerConnection, activeSessionId: string) => {
+  const sendIceRestartOffer = useCallback(
+    async (pc: RTCPeerConnection, activeSessionId: string, forceFromAnySide = false) => {
       try {
         pc.restartIce();
-        if (isInitiatorRef.current && pc.signalingState === 'stable') {
+        if ((isInitiatorRef.current || forceFromAnySide) && pc.signalingState === 'stable') {
           const restartOffer = await pc.createOffer({ iceRestart: true });
           await pc.setLocalDescription(restartOffer);
           const ws = wsRef.current;
@@ -420,7 +382,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
           if (!shouldAttemptReconnect || shouldAttemptReconnect()) {
             onConnectionReconnecting?.();
           }
-          void sendIceRestartOfferIfInitiator(pc, activeSessionId);
+          void sendIceRestartOffer(pc, activeSessionId);
         }
       }, ICE_STALL_RESTART_MS);
 
@@ -439,7 +401,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
         }
       }, CONNECTION_TIMEOUT_MS);
     },
-    [clearRecoveryTimers, onConnectionReconnecting, onConnectionTimedOut, sendIceRestartOfferIfInitiator, shouldAttemptReconnect]
+    [clearRecoveryTimers, onConnectionReconnecting, onConnectionTimedOut, sendIceRestartOffer, shouldAttemptReconnect]
   );
 
   const markMediaConnected = useCallback(() => {
@@ -473,6 +435,13 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       if (signal.type === 'offer') {
         applyingRemoteDescRef.current = true;
         try {
+          if (pc.signalingState !== 'stable') {
+            if (isInitiatorRef.current) {
+              // Impolite peer ignores colliding glare offer during simultaneous retry
+              return;
+            }
+            await pc.setLocalDescription({ type: 'rollback' });
+          }
           await pc.setRemoteDescription(
             new RTCSessionDescription(signal.payload as RtcSessionDescriptionPayload)
           );
@@ -563,7 +532,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
         pc.addTransceiver('audio', { direction: 'recvonly' });
       }
 
-      preferCompatibleVideoCodecs(pc);
+      buildNegotiationCompatiblePeer(pc);
 
       // Expose pcRef only after transceivers/tracks are ready so buffered offers reply cleanly
       pcRef.current = pc;
@@ -627,7 +596,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
             onConnectionReconnecting?.();
           }
           if (state === 'failed') {
-            void sendIceRestartOfferIfInitiator(pc, activeSessionId);
+            void sendIceRestartOffer(pc, activeSessionId);
           } else {
             scheduleRecoveryTimers(pc, activeSessionId);
           }
@@ -650,7 +619,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
           if (!shouldAttemptReconnect || shouldAttemptReconnect()) {
             onConnectionReconnecting?.();
           }
-          void sendIceRestartOfferIfInitiator(pc, activeSessionId);
+          void sendIceRestartOffer(pc, activeSessionId);
         }
       };
 
@@ -695,7 +664,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       scheduleRecoveryTimers,
       selectedAudioId,
       selectedVideoId,
-      sendIceRestartOfferIfInitiator,
+      sendIceRestartOffer,
       shouldAttemptReconnect,
     ]
   );
@@ -717,8 +686,8 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     setNeedsPlaybackUnlock(false);
     onConnectionReconnecting?.();
     scheduleRecoveryTimers(pc, session);
-    void sendIceRestartOfferIfInitiator(pc, session);
-  }, [onConnectionReconnecting, scheduleRecoveryTimers, sendIceRestartOfferIfInitiator]);
+    void sendIceRestartOffer(pc, session, true);
+  }, [onConnectionReconnecting, scheduleRecoveryTimers, sendIceRestartOffer]);
 
   const handleVideoSignal = useCallback(
     async (
