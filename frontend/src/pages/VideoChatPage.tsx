@@ -76,7 +76,15 @@ const LANGUAGE_OPTIONS = [
 ];
 
 export function VideoChatPage() {
-  const { user, isAuthenticated, startGuestSession } = useAuth();
+  const {
+    user,
+    isAuthenticated,
+    isPlusActive,
+    isMembershipSession,
+    hasLegacyNonGuestSession,
+    startGuestSession,
+    switchToAnonymousGuest,
+  } = useAuth();
   const [searchParams] = useSearchParams();
 
   const initialLang = searchParams.get('lang') ?? user?.language ?? '';
@@ -173,6 +181,9 @@ export function VideoChatPage() {
     mediaReady,
     mediaError,
     connectionTimedOut,
+    turnRelayConfigured,
+    needsPlaybackUnlock,
+    unlockRemotePlayback,
     videoDevices,
     audioDevices,
     selectedVideoId,
@@ -268,8 +279,12 @@ export function VideoChatPage() {
     clearNextPending();
 
     // Turnstile + 18+ guest session creation for first-time anonymous queue entry (no cookies needed)
+    const shouldVerifyAsGuest =
+      !isAuthenticated ||
+      !user?.isAdult ||
+      (!user?.username?.startsWith('guest_') && !isPlusActive && !isMembershipSession);
     let preloadedWsToken: string | undefined;
-    if (!isAuthenticated || !user?.isAdult) {
+    if (shouldVerifyAsGuest) {
       if (!guestAdultChecked && !wantsAutoStart) {
         setWsError('Please confirm you are 18+ before starting.');
         return;
@@ -321,7 +336,8 @@ export function VideoChatPage() {
     try {
       const ws = await connectChatWebSocketWithGuestFallback({
         preloadedWsToken,
-        canUseGuestFallback: !user?.email || user.username.startsWith('guest_'),
+        canUseGuestFallback:
+          !user?.email || user.username.startsWith('guest_') || (!isPlusActive && !isMembershipSession),
         language: languageRef.current || 'en',
         createGuestSession: () =>
           startGuestSession({
@@ -515,6 +531,8 @@ export function VideoChatPage() {
     guestAdultChecked,
     handleVideoSignal,
     isAuthenticated,
+    isMembershipSession,
+    isPlusActive,
     localStreamRef,
     requestMedia,
     resetTyping,
@@ -814,6 +832,11 @@ export function VideoChatPage() {
                     <p className="text-xs text-ink-secondary">
                       Cellular or strict firewall NATs can delay P2P video. Retry ICE or skip to a new partner.
                     </p>
+                    {turnRelayConfigured === false && (
+                      <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                        TURN relay configured: false (STUN only — add TURN_URLS on Render for 5G/CGNAT).
+                      </p>
+                    )}
                     <div className="flex items-center justify-center gap-2 pt-1">
                       <button
                         type="button"
@@ -868,6 +891,19 @@ export function VideoChatPage() {
               </div>
             )}
 
+            {/* iOS Safari Play Gesture Unlock Fallback */}
+            {callState === 'connected' && needsPlaybackUnlock && (
+              <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/45 backdrop-blur-xs">
+                <button
+                  type="button"
+                  onClick={unlockRemotePlayback}
+                  className="px-4 py-2.5 rounded-2xl bg-accent-500 hover:bg-accent-600 text-white text-xs font-bold shadow-accent-soft"
+                >
+                  Tap to Enable Stranger Video &amp; Audio
+                </button>
+              </div>
+            )}
+
             {/* Top-left Status & Partner Metadata Pill */}
             <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5 z-10">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/80 dark:bg-slate-900/80 backdrop-blur-md text-ink text-xs font-semibold border border-white/85 dark:border-white/15 shadow-glass-sm">
@@ -893,6 +929,24 @@ export function VideoChatPage() {
                         ? 'Reconnecting'
                         : 'Ready'}
               </span>
+
+              {turnRelayConfigured !== null && (
+                <span
+                  title={
+                    turnRelayConfigured
+                      ? 'TURN relay servers are active alongside STUN'
+                      : 'Only STUN servers detected — set TURN_URLS on Render for reliable 5G/Wi-Fi relay'
+                  }
+                  className={cn(
+                    'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full backdrop-blur-md text-[11px] font-semibold border shadow-glass-sm',
+                    turnRelayConfigured
+                      ? 'bg-emerald-50/90 dark:bg-emerald-950/75 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/35'
+                      : 'bg-amber-50/90 dark:bg-amber-950/75 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-500/35'
+                  )}
+                >
+                  {turnRelayConfigured ? 'TURN Relay: On' : 'TURN: STUN Only'}
+                </span>
+              )}
 
               {partner?.premiumBadge && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-accent-500 text-white text-[11px] font-semibold shadow-accent-soft">
@@ -1092,8 +1146,24 @@ export function VideoChatPage() {
               <p className="text-[11px] font-semibold text-ink pt-0.5">Violators will be banned</p>
             </div>
 
-            {/* Direct-Entry Inline 18+ + Cloudflare Turnstile Gate when unverified */}
-            {(!isAuthenticated || !user?.isAdult) && (
+            {/* Legacy non-Plus session switch option */}
+            {hasLegacyNonGuestSession && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-amber-50/90 dark:bg-amber-950/60 px-3 py-2 rounded-xl border border-amber-200 dark:border-amber-500/35 text-amber-900 dark:text-amber-200">
+                <span>Old Mail session active ({user?.displayName || user?.username}). Free chat runs as anonymous guest.</span>
+                <button
+                  type="button"
+                  onClick={() => void switchToAnonymousGuest()}
+                  className="font-semibold underline shrink-0"
+                >
+                  Log out / Switch to Anonymous Guest
+                </button>
+              </div>
+            )}
+
+            {/* Direct-Entry Inline 18+ + Cloudflare Turnstile Gate when running Turnstile-only guest flow */}
+            {(!isAuthenticated ||
+              !user?.isAdult ||
+              (!user?.username?.startsWith('guest_') && !isPlusActive && !isMembershipSession)) && (
               <div className="pt-2 border-t border-white/80 dark:border-white/10 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
@@ -1125,7 +1195,7 @@ export function VideoChatPage() {
               </div>
             )}
 
-            {wsError && isAuthenticated && user?.isAdult && (
+            {wsError && isAuthenticated && user?.isAdult && (isPlusActive || isMembershipSession || user?.username?.startsWith('guest_')) && (
               <div className="flex items-center justify-between gap-2 text-xs text-rose-600 dark:text-rose-300 bg-rose-50/90 dark:bg-rose-950/75 px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-500/35">
                 <span>{wsError}</span>
                 <button

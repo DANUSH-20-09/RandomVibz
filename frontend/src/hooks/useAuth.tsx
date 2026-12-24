@@ -12,11 +12,14 @@ import {
   VerifyEmailOtpInput,
 } from '@randomvibz/shared';
 import { getSavedDisplayName } from '../utils/displayName';
+import { isVerifiedPlusActive } from '../utils/membership';
 import {
   apiFetch,
   clearStoredTokens,
+  getSessionMode,
   getStoredAccessToken,
   getStoredRefreshToken,
+  setSessionMode,
   setStoredAccessToken,
   setStoredTokens,
 } from '../utils/api';
@@ -25,6 +28,9 @@ interface AuthContextType {
   user: UserProfile | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  isPlusActive: boolean;
+  isMembershipSession: boolean;
+  hasLegacyNonGuestSession: boolean;
   googleLogin: (credential: string) => Promise<UserProfile>;
   emailLogin: (data: EmailLoginInput) => Promise<UserProfile>;
   emailRegister: (data: EmailRegisterInput) => Promise<UserProfile>;
@@ -33,6 +39,7 @@ interface AuthContextType {
   startGuestSession: (data: GuestAuthInput) => Promise<{ user: UserProfile; wsToken?: string }>;
   completeOnboarding: (data: OnboardingInput) => Promise<UserProfile>;
   logout: () => Promise<void>;
+  switchToAnonymousGuest: () => Promise<void>;
   logoutAll: () => Promise<void>;
   deleteAccount: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -82,6 +89,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queryKey: ['auth', 'me'],
     queryFn: async () => {
       const tokenBefore = getStoredAccessToken();
+      const sessionMode = getSessionMode();
+      // Stop auto-loading Mail ID auth from HttpOnly cookies on anonymous chat routes
+      if (typeof window !== 'undefined') {
+        const path = window.location.pathname;
+        const isChatRoute = path.startsWith('/chat/video') || path.startsWith('/chat/text');
+        if (isChatRoute && !tokenBefore && sessionMode !== 'membership') {
+          return null;
+        }
+      }
       try {
         const res = await fetchApi<ApiResponse<{ user: UserProfile | null }>>('/auth/me');
         if (!res.data?.user && tokenBefore && getStoredAccessToken() === tokenBefore) {
@@ -113,6 +129,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (res.data?.tokens) {
         setStoredTokens(res.data.tokens);
       }
+      setSessionMode('membership');
       if (res.data?.user) {
         queryClient.setQueryData(['auth', 'me'], res.data.user);
       }
@@ -129,6 +146,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (res.data?.tokens) {
         setStoredTokens(res.data.tokens);
       }
+      setSessionMode('membership');
       if (res.data?.user) {
         queryClient.setQueryData(['auth', 'me'], res.data.user);
       }
@@ -145,6 +163,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (res.data?.tokens) {
         setStoredTokens(res.data.tokens);
       }
+      setSessionMode('membership');
       if (res.data?.user) {
         queryClient.setQueryData(['auth', 'me'], res.data.user);
       }
@@ -169,6 +188,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (res.data?.tokens) {
         setStoredTokens(res.data.tokens);
       }
+      setSessionMode('membership');
       if (res.data?.user) {
         queryClient.setQueryData(['auth', 'me'], res.data.user);
       }
@@ -190,6 +210,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (res.data?.tokens) {
         setStoredTokens(res.data.tokens);
       }
+      setSessionMode('guest');
       if (res.data?.user) {
         queryClient.setQueryData(['auth', 'me'], res.data.user);
       }
@@ -318,15 +339,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    await logoutMutation.mutateAsync();
-  }, [logoutMutation]);
+    try {
+      await logoutMutation.mutateAsync();
+    } catch {
+      clearStoredTokens();
+      queryClient.setQueryData(['auth', 'me'], null);
+    }
+    setSessionMode('guest');
+  }, [logoutMutation, queryClient]);
+
+  const switchToAnonymousGuest = useCallback(async () => {
+    try {
+      await logoutMutation.mutateAsync();
+    } catch {
+      clearStoredTokens();
+      queryClient.setQueryData(['auth', 'me'], null);
+    }
+    setSessionMode('guest');
+  }, [logoutMutation, queryClient]);
 
   const logoutAll = useCallback(async () => {
     await logoutAllMutation.mutateAsync();
+    setSessionMode('guest');
   }, [logoutAllMutation]);
 
   const deleteAccount = useCallback(async () => {
     await deleteAccountMutation.mutateAsync();
+    setSessionMode('guest');
   }, [deleteAccountMutation]);
 
   const updateProfile = useCallback(
@@ -337,12 +376,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [updateProfileMutation]
   );
 
+  const isGuestAccount = Boolean(user?.username?.startsWith('guest_'));
+  const isPlusActive = isVerifiedPlusActive(user);
+  const currentSessionMode = getSessionMode();
+  const isMembershipSession = Boolean(
+    user && !isGuestAccount && (currentSessionMode === 'membership' || isPlusActive)
+  );
+  const hasLegacyNonGuestSession = Boolean(
+    user && !isGuestAccount && !isMembershipSession
+  );
+
   return (
     <AuthContext.Provider
       value={{
         user,
         isAuthenticated: Boolean(user),
         isLoading: isPending,
+        isPlusActive,
+        isMembershipSession,
+        hasLegacyNonGuestSession,
         googleLogin,
         emailLogin,
         emailRegister,
@@ -351,6 +403,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         startGuestSession,
         completeOnboarding,
         logout,
+        switchToAnonymousGuest,
         logoutAll,
         deleteAccount,
         refreshUser,

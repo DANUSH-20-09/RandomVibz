@@ -1,11 +1,13 @@
 import { useState, FormEvent } from 'react';
-import { Crown, CheckCircle2, Globe, Languages, Edit3, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Crown, CheckCircle2, Globe, Languages, Edit3, X, LogOut } from 'lucide-react';
 import { GenderOption } from '@randomvibz/shared';
 import { useAuth } from '../hooks/useAuth';
 import { GlassCard, GlassBadge, GlassButton, PageTransition } from '../components/ui';
 
 export function ProfilePage() {
-  const { user, updateProfile } = useAuth();
+  const navigate = useNavigate();
+  const { user, updateProfile, switchToAnonymousGuest } = useAuth();
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -51,23 +53,35 @@ export function ProfilePage() {
             Manage what chat partners see. Your private email and exact date of birth remain hidden.
           </p>
         </div>
-        {!editing && (
+        <div className="flex flex-wrap items-center gap-2">
           <GlassButton
             variant="secondary"
-            leftIcon={<Edit3 className="w-4 h-4" />}
-            onClick={() => {
-              setUsername(user?.username || '');
-              setDisplayName(user?.displayName || '');
-              setBio(user?.bio || '');
-              setCountry(user?.country || '');
-              setLanguage(user?.language || 'en');
-              setGender(user?.gender || GenderOption.UNSPECIFIED);
-              setEditing(true);
+            leftIcon={<LogOut className="w-4 h-4" />}
+            onClick={async () => {
+              await switchToAnonymousGuest();
+              navigate('/');
             }}
           >
-            Edit Profile
+            Log out / Switch to Anonymous Guest
           </GlassButton>
-        )}
+          {!editing && (
+            <GlassButton
+              variant="secondary"
+              leftIcon={<Edit3 className="w-4 h-4" />}
+              onClick={() => {
+                setUsername(user?.username || '');
+                setDisplayName(user?.displayName || '');
+                setBio(user?.bio || '');
+                setCountry(user?.country || '');
+                setLanguage(user?.language || 'en');
+                setGender(user?.gender || GenderOption.UNSPECIFIED);
+                setEditing(true);
+              }}
+            >
+              Edit Profile
+            </GlassButton>
+          )}
+        </div>
       </div>
 
       {feedback && (

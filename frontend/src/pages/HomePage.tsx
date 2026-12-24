@@ -11,7 +11,7 @@ const FAQS = [
   },
   {
     q: 'Can I launch Video or Text chat without registering?',
-    a: 'Yes. Confirm that you are 18+ right inside the quick-start portal and click Text or Video to enter the queue right away. Google sign-in unlocks your Dashboard, saved preferences, and RandomVibz Plus.',
+    a: 'Yes. Confirm that you are 18+ right inside the quick-start portal, pass the lightweight Cloudflare Turnstile check, and enter Video or Text immediately as an anonymous guest. Mail ID verification is used exclusively inside Membership for RandomVibz Plus passes.',
   },
   {
     q: 'How do Next, End Call, and mode switching work?',

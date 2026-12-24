@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { apiFetch } from '../utils/api';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -16,6 +16,7 @@ import {
   X,
   Clock,
   CheckCircle2,
+  LogOut,
 } from 'lucide-react';
 import type {
   GeoLocationInfo,
@@ -52,10 +53,12 @@ const DURATION_SHORT_TAG: Partial<Record<MembershipDuration, string>> = {
 };
 
 export function MembershipPage() {
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, switchToAnonymousGuest } = useAuth();
   const { geo: contextGeo, isDevMode, devCountryOverride, setDevCountryOverride } = useGeoLocation();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [selectedDuration, setSelectedDuration] = useState<MembershipDuration>('1M');
   const [indiaMethod, setIndiaMethod] = useState<'UPI' | 'CARD'>('UPI');
@@ -63,18 +66,47 @@ export function MembershipPage() {
   const [checkoutLoading, setCheckoutLoading] = useState<'STRIPE' | 'RAZORPAY' | null>(null);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
-  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authModalRequested, setAuthModalRequested] = useState(
+    () => searchParams.get('auth') === '1' || searchParams.get('restore') === '1'
+  );
   const [checkoutTurnstileToken, setCheckoutTurnstileToken] = useState<string | null>(null);
   const [checkoutTurnstileResetKey, setCheckoutTurnstileResetKey] = useState(0);
 
   const isGuestOrUnauthenticated = !isAuthenticated || !user || user.username.startsWith('guest_');
+  const showAuthModal = authModalRequested && isGuestOrUnauthenticated;
+  const stripePublishableConfigured = Boolean(
+    (import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as string | undefined)?.trim()
+  );
+
+  const openAuthModal = () => setAuthModalRequested(true);
+  const closeAuthModal = () => {
+    setAuthModalRequested(false);
+    if (searchParams.has('auth') || searchParams.has('restore')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('auth');
+      next.delete('restore');
+      setSearchParams(next, { replace: true });
+    }
+  };
+  const handleMembershipAuthSuccess = () => {
+    closeAuthModal();
+    const from = (location.state as { from?: string } | null)?.from;
+    if (from && from !== '/membership') {
+      navigate(from);
+    }
+  };
 
   const { data: planData, isLoading } = useQuery<{
     plan: PlanConfig;
     geo?: GeoLocationInfo;
     pricing?: GeoPricingInfo;
     plansByDuration?: Record<MembershipDuration, GeoPricingInfo>;
-    gateways: { stripe: boolean; razorpay: boolean };
+    gateways: {
+      stripe: boolean;
+      razorpay: boolean;
+      stripeMode?: 'test' | 'live' | null;
+      razorpayMode?: 'test' | 'live' | null;
+    };
   }>({
     queryKey: ['membership', 'plans', isDevMode ? devCountryOverride || 'auto' : 'prod'],
     queryFn: async () => {
@@ -118,7 +150,7 @@ export function MembershipPage() {
     setSuccessMsg('');
 
     if (isGuestOrUnauthenticated) {
-      setShowAuthModal(true);
+      openAuthModal();
       return;
     }
 
@@ -145,7 +177,7 @@ export function MembershipPage() {
 
       if (res.status === 401 && json?.error?.code === 'EMAIL_LOGIN_REQUIRED') {
         setCheckoutLoading(null);
-        setShowAuthModal(true);
+        openAuthModal();
         return;
       }
 
@@ -249,21 +281,31 @@ export function MembershipPage() {
           {plan.description} Pick a pass duration from 1 Hour to 1 Year tailored to your region.
         </p>
 
-        {/* Mail ID Account Status Bar */}
+        {/* Mail ID Account Status Bar (Membership Only) */}
         <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-          {!isGuestOrUnauthenticated && user?.email ? (
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-500/35 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-              <Mail className="w-3.5 h-3.5" />
-              <span>Linked Mail ID: {user.email}</span>
-            </span>
+          {!isGuestOrUnauthenticated && user ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-500/35 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                <Mail className="w-3.5 h-3.5" />
+                <span>Linked Account: {user.email || `@${user.username}`}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void switchToAnonymousGuest()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-500/35 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/60 transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Log out / Switch to Anonymous Guest</span>
+              </button>
+            </>
           ) : (
             <button
               type="button"
-              onClick={() => setShowAuthModal(true)}
+              onClick={openAuthModal}
               className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-cream/95 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 border border-white/90 dark:border-white/15 shadow-glass-sm text-xs font-semibold text-ink transition-all"
             >
               <Mail className="w-3.5 h-3.5 text-accent-600 dark:text-indigo-300" />
-              <span>Sign in / Create Mail ID for Plus Passes</span>
+              <span>Sign in with Mail ID / Restore Plus Pass</span>
             </button>
           )}
         </div>
@@ -564,9 +606,14 @@ export function MembershipPage() {
                   onClick={() => void startCheckout('STRIPE', 'CARD')}
                 >
                   {gateways.stripe
-                    ? `Card Checkout (Stripe · ${inrFormatted} INR)`
+                    ? `Card Checkout (Stripe${gateways.stripeMode === 'test' ? ' Test' : ''} · ${inrFormatted} INR)`
                     : 'Stripe Card Checkout (Configure Keys)'}
                 </GlassButton>
+                {gateways.stripe && !stripePublishableConfigured && (
+                  <p className="text-[11px] text-ink-muted">
+                    Server Stripe Checkout active (add <code>VITE_STRIPE_PUBLISHABLE_KEY</code> on Vercel for publishable metadata)
+                  </p>
+                )}
 
                 <Link to="/payment" className="block text-xs text-accent-700 dark:text-accent-300 hover:underline pt-1">
                   View payment history &rarr;
@@ -697,7 +744,7 @@ export function MembershipPage() {
           <GlassCard variant="elevated" padding="lg" className="relative w-full max-w-md space-y-4">
             <button
               type="button"
-              onClick={() => setShowAuthModal(false)}
+              onClick={closeAuthModal}
               aria-label="Close sign in dialog"
               className="absolute right-4 top-4 p-1.5 rounded-xl bg-cream/90 dark:bg-white/10 text-ink-secondary hover:text-ink"
             >
@@ -707,10 +754,8 @@ export function MembershipPage() {
             <EmailAuthForm
               initialMode="register"
               title="Sign in with Mail ID for Plus"
-              subtitle={`Link your ${activeOption.durationLabel} (${activeOption.displayPrice}) RandomVibz Plus pass to your Email ID.`}
-              onSuccess={() => {
-                setShowAuthModal(false);
-              }}
+              subtitle={`Link your ${activeOption.durationLabel} (${activeOption.displayPrice}) RandomVibz Plus pass to your Email ID or restore an existing pass.`}
+              onSuccess={handleMembershipAuthSuccess}
             />
 
             <div className="relative py-1">
@@ -726,7 +771,7 @@ export function MembershipPage() {
 
             <GoogleSignInButton
               mode="signin"
-              onSuccess={() => setShowAuthModal(false)}
+              onSuccess={handleMembershipAuthSuccess}
               onError={(msg) => setError(msg)}
             />
           </GlassCard>

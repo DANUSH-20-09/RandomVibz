@@ -14,6 +14,7 @@ import {
   Check,
   X,
   Mail,
+  LogOut,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useGeoLocation } from '../hooks/useGeoLocation';
@@ -34,7 +35,7 @@ interface UserStatsData {
 }
 
 export function DashboardPage() {
-  const { user, isAuthenticated, updateProfile } = useAuth();
+  const { user, isAuthenticated, isMembershipSession, updateProfile, switchToAnonymousGuest } = useAuth();
   const { geo, isDevMode, devCountryOverride, setDevCountryOverride } = useGeoLocation();
 
   const [savedLocalName, setSavedLocalName] = useState<string | undefined>(() => getSavedDisplayName());
@@ -135,8 +136,8 @@ export function DashboardPage() {
     },
     {
       label: 'Account Settings',
-      description: isAuthenticated ? 'Privacy toggles & blocked users' : 'Sign in with Mail ID to manage settings',
-      to: isAuthenticated ? '/settings' : '/login',
+      description: isMembershipSession ? 'Privacy toggles & blocked users' : 'Open Membership Mail ID to manage Plus settings',
+      to: isMembershipSession ? '/settings' : '/membership?auth=1',
       icon: Settings,
     },
   ];
@@ -254,12 +255,25 @@ export function DashboardPage() {
             {isGuestOrAnon && (
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <Link
-                  to="/login"
+                  to="/membership?auth=1"
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent-50 dark:bg-accent-500/20 border border-accent-200 dark:border-accent-400/30 text-xs font-semibold text-accent-700 dark:text-accent-200 hover:bg-accent-100 dark:hover:bg-accent-500/30 transition-colors"
                 >
                   <Mail className="w-3.5 h-3.5" />
-                  <span>Add Mail ID (Optional · Only needed to protect &amp; restore Plus passes)</span>
+                  <span>Manage Membership / Restore Plus Pass</span>
                 </Link>
+              </div>
+            )}
+
+            {isAuthenticated && !isGuestOrAnon && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => void switchToAnonymousGuest()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-500/35 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/60 transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Log out / Switch to Anonymous Guest</span>
+                </button>
               </div>
             )}
 

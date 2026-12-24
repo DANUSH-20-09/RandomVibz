@@ -11,7 +11,7 @@ export function AdminRoute({ children: _children }: { children?: React.ReactNode
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace state={{ from: window.location.pathname }} />;
+    return <Navigate to="/membership?auth=1" replace state={{ from: window.location.pathname }} />;
   }
 
   const userRole = user?.role;

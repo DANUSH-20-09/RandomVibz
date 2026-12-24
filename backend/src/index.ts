@@ -26,6 +26,8 @@ async function start() {
     app.get('/health', async () => ({
       status: 'ok',
       onlineCount: app.getOnlineCount ? app.getOnlineCount() : 0,
+      turnstileConfigured: Boolean(config.CLOUDFLARE_TURNSTILE_SECRET_KEY?.trim()),
+      turnConfigured: Boolean(config.TURN_URLS?.trim()),
       timestamp: new Date().toISOString(),
     }));
 
@@ -36,6 +38,17 @@ async function start() {
     await app.listen({ port, host });
     logger.info(`🚀 Server running at http://${host}:${port}`);
     logger.info(`📝 Environment: ${config.NODE_ENV}`);
+
+    if (!config.CLOUDFLARE_TURNSTILE_SECRET_KEY?.trim()) {
+      logger.warn(
+        'CLOUDFLARE_TURNSTILE_SECRET_KEY is not configured. Set CLOUDFLARE_TURNSTILE_SECRET_KEY on Render to verify Turnstile tokens in production.'
+      );
+    }
+    if (!config.TURN_URLS?.trim()) {
+      logger.warn(
+        'TURN_URLS is not configured. Set TURN_URLS, TURN_USERNAME, and TURN_CREDENTIAL on Render for reliable 5G/CGNAT WebRTC video calls.'
+      );
+    }
   } catch (err) {
     logger.error(err, 'Failed to start server');
     process.exit(1);

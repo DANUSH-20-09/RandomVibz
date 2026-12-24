@@ -61,7 +61,15 @@ const LANGUAGE_OPTIONS = [
 ];
 
 export function TextChatPage() {
-  const { user, isAuthenticated, startGuestSession } = useAuth();
+  const {
+    user,
+    isAuthenticated,
+    isPlusActive,
+    isMembershipSession,
+    hasLegacyNonGuestSession,
+    startGuestSession,
+    switchToAnonymousGuest,
+  } = useAuth();
   const [searchParams] = useSearchParams();
 
   const initialLang = searchParams.get('lang') ?? user?.language ?? '';
@@ -200,8 +208,12 @@ export function TextChatPage() {
     setQueueReason('initial');
     clearNextPending();
 
+    const shouldVerifyAsGuest =
+      !isAuthenticated ||
+      !user?.isAdult ||
+      (!user?.username?.startsWith('guest_') && !isPlusActive && !isMembershipSession);
     let preloadedWsToken: string | undefined;
-    if (!isAuthenticated || !user?.isAdult) {
+    if (shouldVerifyAsGuest) {
       if (!guestAdultChecked && !wantsAutoStart) {
         setWsError('Please confirm you are 18+ before starting.');
         return;
@@ -247,7 +259,8 @@ export function TextChatPage() {
     try {
       const ws = await connectChatWebSocketWithGuestFallback({
         preloadedWsToken,
-        canUseGuestFallback: !user?.email || user.username.startsWith('guest_'),
+        canUseGuestFallback:
+          !user?.email || user.username.startsWith('guest_') || (!isPlusActive && !isMembershipSession),
         language: languageRef.current || 'en',
         createGuestSession: () =>
           startGuestSession({
@@ -421,6 +434,8 @@ export function TextChatPage() {
     clearNextPending,
     guestAdultChecked,
     isAuthenticated,
+    isMembershipSession,
+    isPlusActive,
     resetTyping,
     sendJoinTextQueue,
     setPartnerTyping,
@@ -693,8 +708,24 @@ export function TextChatPage() {
           )}
         </div>
 
-        {/* Direct-Entry Inline 18+ + Cloudflare Turnstile Gate when unverified */}
-        {(!isAuthenticated || !user?.isAdult) && (
+        {/* Legacy non-Plus session switch option */}
+        {hasLegacyNonGuestSession && (
+          <div className="px-4 py-2 bg-amber-50/90 dark:bg-amber-950/60 border-b border-amber-200 dark:border-amber-500/35 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200 shrink-0">
+            <span>Old Mail session active ({user?.displayName || user?.username}). Free chat uses anonymous guest verification.</span>
+            <button
+              type="button"
+              onClick={() => void switchToAnonymousGuest()}
+              className="font-semibold underline shrink-0"
+            >
+              Log out / Switch to Anonymous Guest
+            </button>
+          </div>
+        )}
+
+        {/* Direct-Entry Inline 18+ + Cloudflare Turnstile Gate when running Turnstile-only guest flow */}
+        {(!isAuthenticated ||
+          !user?.isAdult ||
+          (!user?.username?.startsWith('guest_') && !isPlusActive && !isMembershipSession)) && (
           <div className="px-4 py-2.5 bg-white/40 dark:bg-slate-900/40 border-b border-white/65 dark:border-white/10 space-y-2 shrink-0">
             <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
               <input

@@ -4,7 +4,7 @@ import Stripe from 'stripe';
 import Razorpay from 'razorpay';
 import { PrismaClient, PaymentProvider, PaymentStatus, MembershipStatus, GenderOption, Prisma } from '@prisma/client';
 import type { MembershipDuration } from '@randomvibz/shared';
-import { config, getPrimaryFrontendUrl } from '../config.js';
+import { config, getPrimaryFrontendUrl, isOriginAllowed } from '../config.js';
 import { logger } from '../utils/logger.js';
 import { computeCheckoutPricingForCountry } from './geo.service.js';
 import { sendPaymentReceiptEmail } from '../lib/email.js';
@@ -25,9 +25,24 @@ function getRazorpayClient(): Razorpay | null {
 }
 
 export function getPaymentGatewayAvailability() {
+  const stripeKey = config.STRIPE_SECRET_KEY?.trim() || '';
+  const razorpayKeyId = config.RAZORPAY_KEY_ID?.trim() || '';
+  const razorpaySecret = config.RAZORPAY_KEY_SECRET?.trim() || '';
+
   return {
-    stripe: Boolean(config.STRIPE_SECRET_KEY),
-    razorpay: Boolean(config.RAZORPAY_KEY_ID && config.RAZORPAY_KEY_SECRET),
+    stripe: Boolean(stripeKey),
+    razorpay: Boolean(razorpayKeyId && razorpaySecret),
+    stripeMode: stripeKey
+      ? stripeKey.startsWith('sk_live_') || stripeKey.startsWith('rk_live_')
+        ? ('live' as const)
+        : ('test' as const)
+      : null,
+    razorpayMode:
+      razorpayKeyId && razorpaySecret
+        ? razorpayKeyId.startsWith('rzp_live_')
+          ? ('live' as const)
+          : ('test' as const)
+        : null,
   };
 }
 
@@ -164,24 +179,52 @@ export async function activateMembershipFromVerifiedPayment(
   let customerEmail: string | null = null;
 
   const result = await prisma.$transaction(async (tx) => {
-    // Idempotency guard: never grant or extend membership twice for the same payment/session ID
+    // Atomic idempotency guard: prevent double-grant on concurrent webhook/verify calls
     if (params.providerSessionId || params.providerPaymentId) {
       const orConds = [
         ...(params.providerSessionId ? [{ providerSessionId: params.providerSessionId }] : []),
         ...(params.providerPaymentId ? [{ providerPaymentId: params.providerPaymentId }] : []),
       ];
-      const existingTx = await tx.paymentTransaction.findFirst({
+      const alreadySucceeded = await tx.paymentTransaction.findFirst({
         where: {
           status: PaymentStatus.SUCCEEDED,
           OR: orConds,
         },
       });
-      if (existingTx) {
+      if (alreadySucceeded) {
         const currentMembership = await tx.membership.findUnique({
           where: { userId: params.userId },
         });
         if (currentMembership) {
           return currentMembership;
+        }
+      }
+
+      // Claim pending order atomically inside the transaction before extending plusExpiresAt
+      if (params.providerSessionId) {
+        const pendingMatch = await tx.paymentTransaction.findUnique({
+          where: { providerSessionId: params.providerSessionId },
+        });
+        if (pendingMatch) {
+          const claimed = await tx.paymentTransaction.updateMany({
+            where: {
+              id: pendingMatch.id,
+              status: { not: PaymentStatus.SUCCEEDED },
+            },
+            data: {
+              status: PaymentStatus.SUCCEEDED,
+              ...(params.providerPaymentId ? { providerPaymentId: params.providerPaymentId } : {}),
+              verifiedAt: now,
+            },
+          });
+          if (claimed.count === 0) {
+            const currentMembership = await tx.membership.findUnique({
+              where: { userId: params.userId },
+            });
+            if (currentMembership) {
+              return currentMembership;
+            }
+          }
         }
       }
     }
@@ -343,7 +386,8 @@ export async function createCheckoutForUser(
   provider: PaymentProvider,
   countryCode = 'US',
   durationTier: MembershipDuration = '1M',
-  paymentMethod: 'UPI' | 'CARD' | 'WALLET' = countryCode.toUpperCase() === 'IN' ? 'UPI' : 'CARD'
+  paymentMethod: 'UPI' | 'CARD' | 'WALLET' = countryCode.toUpperCase() === 'IN' ? 'UPI' : 'CARD',
+  frontendOrigin?: string
 ) {
   if (user.email.endsWith('@guest.randomvibz.local')) {
     throw Object.assign(
@@ -382,6 +426,11 @@ export async function createCheckoutForUser(
       );
     }
 
+    const safeReturnBase =
+      frontendOrigin && isOriginAllowed(frontendOrigin)
+        ? frontendOrigin.replace(/\/+$/, '')
+        : getPrimaryFrontendUrl();
+
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       customer_email: user.email,
@@ -407,8 +456,8 @@ export async function createCheckoutForUser(
         durationMs: String(lockedPricing.durationMs),
         durationLabel: lockedPricing.durationLabel,
       },
-      success_url: `${getPrimaryFrontendUrl()}/payment?provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${getPrimaryFrontendUrl()}/payment?canceled=1`,
+      success_url: `${safeReturnBase}/payment?provider=STRIPE&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${safeReturnBase}/payment?canceled=1`,
     });
 
     await prisma.paymentTransaction.create({

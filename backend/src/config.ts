@@ -179,6 +179,15 @@ export function checkOriginAllowed(
       }
 
       if (
+        reqHost === 'randomvibz.com' ||
+        reqHost === 'www.randomvibz.com' ||
+        reqHost === 'randomvibz-ebb8.vercel.app' ||
+        reqHost === 'randomvibz-seb6.vercel.app'
+      ) {
+        return true;
+      }
+
+      if (
         configuredHosts.some((h) => h.endsWith('.vercel.app')) &&
         /^randomvibz(?:-[a-z0-9-]+)?\.vercel\.app$/i.test(reqHost)
       ) {

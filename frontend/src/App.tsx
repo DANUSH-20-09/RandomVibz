@@ -10,8 +10,6 @@ import { AdminRoute } from './components/AdminRoute';
 import { ErrorBoundary, LoadingView } from './components/ui';
 
 import { HomePage } from './pages/HomePage';
-import { LoginPage } from './pages/LoginPage';
-import { SignupPage } from './pages/SignupPage';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
@@ -33,8 +31,7 @@ const TermsPage = lazy(() => import('./pages/TermsPage').then((m) => ({ default:
 const GuidelinesPage = lazy(() => import('./pages/GuidelinesPage').then((m) => ({ default: m.GuidelinesPage })));
 
 function AppRoutes() {
-  const { isAuthenticated, user } = useAuth();
-  const postAuthRoute = user && (!user.isAdult || !user.onboardingCompleted) ? '/onboarding' : '/dashboard';
+  const { isAuthenticated } = useAuth();
 
   return (
     <Suspense fallback={<LoadingView fullScreen label="Loading RandomVibz…" />}>
@@ -47,15 +44,9 @@ function AppRoutes() {
           <Route path="/chat/text" element={<TextChatPage />} />
           <Route path="/chat/video" element={<VideoChatPage />} />
 
-          {/* Optional Account Auth Pages */}
-          <Route
-            path="/login"
-            element={isAuthenticated && !user?.username?.startsWith('guest_') ? <Navigate to={postAuthRoute} replace /> : <LoginPage />}
-          />
-          <Route
-            path="/signup"
-            element={isAuthenticated && !user?.username?.startsWith('guest_') ? <Navigate to={postAuthRoute} replace /> : <SignupPage />}
-          />
+          {/* Mail ID & Plus authentication lives strictly inside /membership */}
+          <Route path="/login" element={<Navigate to="/membership?auth=1" replace />} />
+          <Route path="/signup" element={<Navigate to="/membership?auth=1" replace />} />
 
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/membership" element={<MembershipPage />} />
@@ -69,7 +60,7 @@ function AppRoutes() {
 
           <Route
             path="/onboarding"
-            element={isAuthenticated ? <OnboardingPage /> : <Navigate to="/login" replace />}
+            element={isAuthenticated ? <OnboardingPage /> : <Navigate to="/membership?auth=1" replace />}
           />
 
           {/* Account & Billing Pages (require signed account) */}

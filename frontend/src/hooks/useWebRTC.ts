@@ -139,6 +139,8 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
   const [mediaReady, setMediaReady] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [connectionTimedOut, setConnectionTimedOut] = useState(false);
+  const [turnRelayConfigured, setTurnRelayConfigured] = useState<boolean | null>(null);
+  const [needsPlaybackUnlock, setNeedsPlaybackUnlock] = useState(false);
 
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
@@ -290,11 +292,18 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     pendingIceRef.current = [];
     pendingSignalsRef.current = [];
     setConnectionTimedOut(false);
+    setNeedsPlaybackUnlock(false);
     if (remoteVideoRef.current) {
       remoteVideoRef.current.pause();
       remoteVideoRef.current.srcObject = null;
     }
   }, [clearRecoveryTimers]);
+
+  const checkHasTurnUrl = (servers: RTCIceServer[]): boolean =>
+    servers.some((srv) => {
+      const list = Array.isArray(srv.urls) ? srv.urls : [srv.urls];
+      return list.some((u) => u.startsWith('turn:') || u.startsWith('turns:'));
+    });
 
   const fetchIceServers = useCallback(async (): Promise<RTCIceServer[]> => {
     if (cachedIceServersRef.current) {
@@ -313,14 +322,17 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
         const data = await res.json();
         if (data?.success && Array.isArray(data?.data?.iceServers) && data.data.iceServers.length > 0) {
           const serverList = data.data.iceServers as RTCIceServer[];
-          const hasTurn = serverList.some((srv) => {
-            const list = Array.isArray(srv.urls) ? srv.urls : [srv.urls];
-            return list.some((u) => u.startsWith('turn:') || u.startsWith('turns:'));
-          });
+          const backendHasTurn =
+            typeof data.data.relayConfigured === 'boolean'
+              ? data.data.relayConfigured
+              : checkHasTurnUrl(serverList);
           const resolved =
-            hasTurn || fallbackServers.length === 1
+            backendHasTurn || fallbackServers.length === 1
               ? serverList
               : [...serverList, ...fallbackServers.slice(1)];
+          const relayActive = checkHasTurnUrl(resolved);
+          setTurnRelayConfigured(relayActive);
+          console.info(`[RandomVibz WebRTC] ICE configuration loaded (relay configured: ${relayActive})`);
           cachedIceServersRef.current = resolved;
           return resolved;
         }
@@ -333,11 +345,14 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
           const urlList = Array.isArray(data.data.urls)
             ? (data.data.urls as string[])
             : [String(data.data.urls)];
-          const hasTurnUrl = urlList.some((u) => u.startsWith('turn:') || u.startsWith('turns:'));
+          const backendHasTurn = urlList.some((u) => u.startsWith('turn:') || u.startsWith('turns:'));
           const resolved =
-            hasTurnUrl || fallbackServers.length === 1
+            backendHasTurn || fallbackServers.length === 1
               ? [backendServer]
               : [backendServer, ...fallbackServers.slice(1)];
+          const relayActive = checkHasTurnUrl(resolved);
+          setTurnRelayConfigured(relayActive);
+          console.info(`[RandomVibz WebRTC] ICE configuration loaded (relay configured: ${relayActive})`);
           cachedIceServersRef.current = resolved;
           return resolved;
         }
@@ -346,6 +361,11 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       } finally {
         iceFetchPromiseRef.current = null;
       }
+      const fallbackHasTurn = checkHasTurnUrl(fallbackServers);
+      setTurnRelayConfigured(fallbackHasTurn);
+      console.info(
+        `[RandomVibz WebRTC] Using fallback ICE configuration (relay configured: ${fallbackHasTurn})`
+      );
       return fallbackServers;
     })();
 
@@ -563,9 +583,14 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
           if (remoteEl.srcObject !== incomingStream) {
             remoteEl.srcObject = incomingStream;
           }
-          void remoteEl.play().catch(() => {
-            // iOS WebKit autoplay retry fires cleanly when media state transitions
-          });
+          void remoteEl
+            .play()
+            .then(() => setNeedsPlaybackUnlock(false))
+            .catch((err) => {
+              if (err instanceof DOMException && err.name === 'NotAllowedError') {
+                setNeedsPlaybackUnlock(true);
+              }
+            });
         }
       };
 
@@ -675,11 +700,21 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     ]
   );
 
+  const unlockRemotePlayback = useCallback(() => {
+    const remoteEl = remoteVideoRef.current;
+    if (!remoteEl) return;
+    void remoteEl
+      .play()
+      .then(() => setNeedsPlaybackUnlock(false))
+      .catch(() => {});
+  }, []);
+
   const retryPeerConnection = useCallback(() => {
     const pc = pcRef.current;
     const session = activeSessionIdRef.current;
     if (!pc || !session) return;
     setConnectionTimedOut(false);
+    setNeedsPlaybackUnlock(false);
     onConnectionReconnecting?.();
     scheduleRecoveryTimers(pc, session);
     void sendIceRestartOfferIfInitiator(pc, session);
@@ -762,6 +797,9 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     mediaReady,
     mediaError,
     connectionTimedOut,
+    turnRelayConfigured,
+    needsPlaybackUnlock,
+    unlockRemotePlayback,
     videoDevices,
     audioDevices,
     selectedVideoId,

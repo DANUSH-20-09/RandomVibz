@@ -64,7 +64,7 @@ function ThemeTogglePill({ compact = false }: { compact?: boolean }) {
 export function Navbar() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { isAuthenticated, user, logout } = useAuth();
+  const { user, isMembershipSession, switchToAnonymousGuest } = useAuth();
   const onlineUsers = useOnlineCount();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -85,12 +85,12 @@ export function Navbar() {
   const handleLogout = async () => {
     setUserMenuOpen(false);
     setMobileOpen(false);
-    await logout();
+    await switchToAnonymousGuest();
     navigate('/');
   };
 
   const isAdmin = user?.role === UserRole.ADMIN || user?.role === UserRole.MODERATOR;
-  const isGuestUser = user?.username?.startsWith('guest_');
+  const showMembershipDropdown = isMembershipSession;
 
   return (
     <header className="sticky top-0 z-50 px-3 sm:px-6 pt-3">
@@ -139,7 +139,7 @@ export function Navbar() {
 
             <ThemeTogglePill />
 
-            {isAuthenticated && !isGuestUser ? (
+            {showMembershipDropdown ? (
               <div className="relative">
                 <button
                   type="button"
@@ -225,7 +225,7 @@ export function Navbar() {
                       className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-red-700 dark:text-rose-400 hover:bg-red-50 dark:hover:bg-rose-950/60 transition-colors text-left"
                     >
                       <LogOut className="w-4 h-4" />
-                      <span>Sign Out</span>
+                      <span>Log out / Switch to Guest</span>
                     </button>
                   </div>
                 )}
@@ -284,7 +284,7 @@ export function Navbar() {
               </Link>
             </div>
             <Link to="/membership" onClick={() => setMobileOpen(false)} className="block px-4 py-2.5 rounded-2xl text-[15px] font-medium text-ink hover:bg-white/80 dark:hover:bg-slate-800/80">Membership</Link>
-            {isAuthenticated && !isGuestUser ? (
+            {showMembershipDropdown ? (
               <>
                 <Link to="/dashboard" onClick={() => setMobileOpen(false)} className="flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-medium text-ink hover:bg-white/80 dark:hover:bg-slate-800/80">
                   <LayoutDashboard className="w-4 h-4 text-accent-600 dark:text-accent-400" aria-hidden="true" />
@@ -296,7 +296,7 @@ export function Navbar() {
                   onClick={handleLogout}
                   className="w-full text-left px-4 py-2.5 rounded-2xl text-sm font-medium text-red-700 dark:text-rose-400 hover:bg-red-50 dark:hover:bg-rose-950/60"
                 >
-                  Sign Out
+                  Log out / Switch to Guest
                 </button>
               </>
             ) : (

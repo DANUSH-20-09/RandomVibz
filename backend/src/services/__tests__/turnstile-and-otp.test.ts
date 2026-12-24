@@ -3,7 +3,8 @@ import { PaymentProvider, PaymentStatus, MembershipStatus, GenderOption } from '
 import { verifyTurnstileToken } from '../turnstile.js';
 import { consumeRateLimit } from '../../utils/rate-limiter.js';
 import { activateMembershipFromVerifiedPayment, syncMembershipExpiration } from '../payment.service.js';
-import { config } from '../../config.js';
+import { TurnCredentialService } from '../turn.js';
+import { checkOriginAllowed, config } from '../../config.js';
 
 describe('Cloudflare Turnstile, Rate Limiter, and Idempotent Plus Activation', () => {
   const originalEnv = config.NODE_ENV;
@@ -75,6 +76,8 @@ describe('Cloudflare Turnstile, Rate Limiter, and Idempotent Plus Activation', (
           .fn()
           .mockResolvedValueOnce(null) // First call: not yet processed
           .mockResolvedValueOnce({ id: 'tx_1', status: PaymentStatus.SUCCEEDED }), // Duplicate call
+        findUnique: vi.fn().mockResolvedValue(null),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         upsert: vi.fn().mockResolvedValue({ id: 'tx_1' }),
       },
       membership: {
@@ -166,5 +169,26 @@ describe('Cloudflare Turnstile, Rate Limiter, and Idempotent Plus Activation', (
       where: { id: 'u_mail_1' },
       data: { isPlus: false },
     });
+  });
+
+  it('allows CORS for randomvibz.com, www.randomvibz.com, and randomvibz-ebb8.vercel.app and detects TURN relay', () => {
+    const origins = ['https://randomvibz.com'];
+    expect(checkOriginAllowed('https://randomvibz.com', origins, 'production')).toBe(true);
+    expect(checkOriginAllowed('https://www.randomvibz.com', origins, 'production')).toBe(true);
+    expect(checkOriginAllowed('https://randomvibz-ebb8.vercel.app', origins, 'production')).toBe(true);
+    expect(checkOriginAllowed('https://randomvibz-seb6.vercel.app', origins, 'production')).toBe(true);
+    expect(checkOriginAllowed('https://evil-site.example.com', origins, 'production')).toBe(false);
+
+    expect(
+      TurnCredentialService.hasTurnRelay([
+        { urls: ['stun:stun.l.google.com:19302'] },
+      ])
+    ).toBe(false);
+    expect(
+      TurnCredentialService.hasTurnRelay([
+        { urls: ['stun:stun.l.google.com:19302'] },
+        { urls: ['turns:standard.relay.metered.ca:443?transport=tcp'], username: 'u', credential: 'p' },
+      ])
+    ).toBe(true);
   });
 });

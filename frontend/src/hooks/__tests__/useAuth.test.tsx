@@ -3,6 +3,8 @@ import { renderHook, act, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactNode } from 'react';
 import { AuthProvider, useAuth } from '../useAuth';
+import { clearStoredTokens } from '../../utils/api';
+import { isVerifiedPlusActive } from '../../utils/membership';
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
@@ -24,6 +26,8 @@ describe('useAuth (Google-only + onboarding)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockFetch.mockReset();
+    clearStoredTokens();
+    window.localStorage.clear();
   });
 
   it('starts unauthenticated while /auth/me resolves to null', async () => {
@@ -265,5 +269,77 @@ describe('useAuth (Google-only + onboarding)', () => {
 
     await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
     expect(result.current.user?.plusTier).toBe('1M');
+    expect(result.current.isMembershipSession).toBe(true);
+  });
+
+  it('tracks Plus expiry strictly from verified server user and switches legacy sessions cleanly to guest', async () => {
+    window.localStorage.setItem('isPlus', 'true');
+    expect(
+      isVerifiedPlusActive({
+        id: 'g1',
+        username: 'guest_abc',
+        isPlus: true,
+        plusExpiresAt: new Date(Date.now() + 60000).toISOString(),
+      } as never)
+    ).toBe(false);
+
+    expect(
+      isVerifiedPlusActive({
+        id: 'u1',
+        username: 'plus_user',
+        isPlus: true,
+        plusExpiresAt: new Date(Date.now() - 60000).toISOString(),
+      } as never)
+    ).toBe(false);
+
+    expect(
+      isVerifiedPlusActive({
+        id: 'u1',
+        username: 'plus_user',
+        isPlus: true,
+        plusExpiresAt: new Date(Date.now() + 3600 * 1000).toISOString(),
+      } as never)
+    ).toBe(true);
+
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: {
+            user: {
+              id: 'u_legacy',
+              email: 'old@example.com',
+              username: 'danush_old',
+              displayName: 'Danush',
+              isAdult: true,
+              isPlus: false,
+              language: 'en',
+              country: 'IN',
+              avatarUrl: null,
+              status: 'ONLINE',
+            },
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, data: { message: 'Logged out' } }),
+      });
+
+    clearStoredTokens();
+    const { result } = renderHook(() => useAuth(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.hasLegacyNonGuestSession).toBe(true);
+    expect(result.current.isMembershipSession).toBe(false);
+    expect(result.current.isPlusActive).toBe(false);
+
+    await act(async () => {
+      await result.current.switchToAnonymousGuest();
+    });
+
+    await waitFor(() => expect(result.current.user).toBeNull());
+    expect(result.current.hasLegacyNonGuestSession).toBe(false);
   });
 });

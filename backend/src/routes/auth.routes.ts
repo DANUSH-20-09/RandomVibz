@@ -665,27 +665,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       return {
         success: true,
         data: {
-          user: {
-            id: user.id,
-            email: user.email,
-            username: user.username,
-            displayName: user.displayName,
-            bio: user.bio,
-            avatarUrl: user.avatarUrl,
-            country: user.country,
-            language: user.language,
-            status: user.status,
-            role: user.role,
-            isAdult: user.isAdult,
-            onboardingCompleted: user.onboardingCompleted,
-            gender: user.gender,
-            showCountry: user.showCountry,
-            showLanguage: user.showLanguage,
-            allowRandomMatch: user.allowRandomMatch,
-            isPremium: membershipStatus.isActive,
-            premiumBadge: membershipStatus.entitlements.premiumBadge,
-            createdAt: user.createdAt.toISOString(),
-          },
+          user: serializeAuthUser(user, membershipStatus),
           tokens: {
             accessToken: tokens.accessToken,
             refreshToken: tokens.refreshToken,
@@ -748,27 +728,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       return {
         success: true,
         data: {
-          user: {
-            id: updatedUser.id,
-            email: updatedUser.email,
-            username: updatedUser.username,
-            displayName: updatedUser.displayName,
-            bio: updatedUser.bio,
-            avatarUrl: updatedUser.avatarUrl,
-            country: updatedUser.country,
-            language: updatedUser.language,
-            status: updatedUser.status,
-            role: updatedUser.role,
-            isAdult: updatedUser.isAdult,
-            onboardingCompleted: updatedUser.onboardingCompleted,
-            gender: updatedUser.gender,
-            showCountry: updatedUser.showCountry,
-            showLanguage: updatedUser.showLanguage,
-            allowRandomMatch: updatedUser.allowRandomMatch,
-            isPremium: membershipStatus.isActive,
-            premiumBadge: membershipStatus.entitlements.premiumBadge,
-            createdAt: updatedUser.createdAt.toISOString(),
-          },
+          user: serializeAuthUser(updatedUser, membershipStatus),
           tokens: {
             accessToken: tokens.accessToken,
             refreshToken: tokens.refreshToken,
@@ -986,8 +946,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     };
   });
 
-  // Logout current session
-  app.post('/api/auth/logout', { preHandler: authenticate }, async (request, reply) => {
+  // Logout current session (optionalAuth so even expired sessions clear HttpOnly cookies cleanly)
+  app.post('/api/auth/logout', { preHandler: optionalAuth }, async (request, reply) => {
     const bodyToken = (request.body as { refreshToken?: string } | undefined)?.refreshToken;
     const refreshToken = bodyToken || request.cookies?.refreshToken;
     if (refreshToken) {
@@ -999,10 +959,14 @@ export async function registerAuthRoutes(app: FastifyInstance) {
 
     clearAuthCookies(reply);
 
-    await app.prisma.user.update({
-      where: { id: request.user!.sub },
-      data: { status: UserStatus.OFFLINE },
-    });
+    if (request.user?.sub) {
+      await app.prisma.user
+        .update({
+          where: { id: request.user.sub },
+          data: { status: UserStatus.OFFLINE },
+        })
+        .catch(() => {});
+    }
 
     return { success: true, data: { message: 'Logged out' } };
   });

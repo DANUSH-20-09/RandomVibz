@@ -11,7 +11,7 @@ export function ProtectedRoute({ children: _children }: { children?: React.React
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+    return <Navigate to="/membership?auth=1" replace state={{ from: location.pathname }} />;
   }
 
   if (

@@ -1,11 +1,14 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Crown, Calendar, CheckCircle2, RefreshCw, XCircle } from 'lucide-react';
+import { Crown, Calendar, CheckCircle2, RefreshCw, XCircle, LogOut } from 'lucide-react';
+import { useAuth } from '../hooks/useAuth';
 import { GlassCard, GlassBadge, GlassButton, LoadingView, PageTransition } from '../components/ui';
 import { apiFetch } from '../utils/api';
 
 export function SubscriptionPage() {
+  const navigate = useNavigate();
+  const { switchToAnonymousGuest } = useAuth();
   const queryClient = useQueryClient();
   const [actionLoading, setActionLoading] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -60,9 +63,22 @@ export function SubscriptionPage() {
             View membership expiration dates, active entitlements, and renewal state.
           </p>
         </div>
-        <Link to="/payment" className="btn-secondary px-4 py-2.5 text-sm">
-          Payment History
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={async () => {
+              await switchToAnonymousGuest();
+              navigate('/');
+            }}
+            className="btn-secondary px-4 py-2.5 text-sm inline-flex items-center gap-1.5"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Log out / Switch to Anonymous Guest</span>
+          </button>
+          <Link to="/payment" className="btn-secondary px-4 py-2.5 text-sm">
+            Payment History
+          </Link>
+        </div>
       </div>
 
       {feedback && (

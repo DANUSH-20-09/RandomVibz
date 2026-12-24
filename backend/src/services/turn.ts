@@ -83,7 +83,7 @@ export class TurnCredentialService {
 
     const urls = [...new Set([...DEFAULT_STUN_URLS, ...configuredUrls])];
 
-    // If caller configured a bare TURN hostname/IP (not a stun:* server), expand transport URIs cleanly
+    // If caller configured a bare TURN hostname/IP (not a turn:/turns:/stun: URI), expand UDP/TCP/TLS 443 URIs cleanly
     const hasTurnEntry = configuredUrls.some((u) => u.startsWith('turn:') || u.startsWith('turns:'));
     if (!hasTurnEntry && configuredUrls.length > 0) {
       for (const rawHost of configuredUrls) {
@@ -92,6 +92,7 @@ export class TurnCredentialService {
         if (cleanHost) {
           urls.push(`turn:${cleanHost}:3478?transport=udp`);
           urls.push(`turn:${cleanHost}:3478?transport=tcp`);
+          urls.push(`turns:${cleanHost}:443?transport=tcp`);
           urls.push(`turns:${cleanHost}:5349?transport=tcp`);
         }
       }
@@ -103,6 +104,13 @@ export class TurnCredentialService {
       credential,
       ttl: this.TTL_SECONDS,
     };
+  }
+
+  static hasTurnRelay(iceServers: IceServerEntry[]): boolean {
+    return iceServers.some((entry) => {
+      const list = Array.isArray(entry.urls) ? entry.urls : [entry.urls];
+      return list.some((u) => u.startsWith('turn:') || u.startsWith('turns:'));
+    });
   }
 
   static validateCredentials(username: string, credential: string): boolean {

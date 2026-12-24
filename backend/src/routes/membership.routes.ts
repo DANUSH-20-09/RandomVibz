@@ -87,13 +87,15 @@ export async function registerMembershipRoutes(app: FastifyInstance) {
 
       const userId = request.user!.sub;
       const geo = await resolveGeoFromRequest(request);
+      const originHeader = typeof request.headers.origin === 'string' ? request.headers.origin : undefined;
       const checkout = await createCheckoutForUser(
         app.prisma,
         { id: userId, email: request.user!.email },
         request.body.provider as PaymentProvider,
         geo.countryCode,
         request.body.durationTier,
-        request.body.paymentMethod
+        request.body.paymentMethod,
+        originHeader
       );
 
       return { success: true, data: checkout };

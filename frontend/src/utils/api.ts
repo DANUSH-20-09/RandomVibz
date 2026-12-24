@@ -8,9 +8,13 @@ const rawApiUrl =
 const rawWsUrl = (import.meta.env.VITE_WS_URL as string | undefined) || '';
 const ACCESS_TOKEN_STORAGE_KEY = 'randomvibz_access_token';
 const REFRESH_TOKEN_STORAGE_KEY = 'randomvibz_refresh_token';
+const SESSION_MODE_STORAGE_KEY = 'randomvibz_session_mode';
+
+export type SessionMode = 'guest' | 'membership';
 
 let memoryAccessToken: string | null = null;
 let memoryRefreshToken: string | null = null;
+let memorySessionMode: SessionMode | null = null;
 let refreshInFlight: Promise<string | null> | null = null;
 
 export function normalizeBaseUrl(baseUrl: string): string {
@@ -87,6 +91,36 @@ export function setStoredTokens(tokens?: {
 export function clearStoredTokens(): void {
   setStoredAccessToken(null);
   setStoredRefreshToken(null);
+  setSessionMode(null);
+}
+
+export function getSessionMode(): SessionMode | null {
+  if (memorySessionMode) return memorySessionMode;
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = window.localStorage.getItem(SESSION_MODE_STORAGE_KEY);
+    if (val === 'guest' || val === 'membership') {
+      memorySessionMode = val;
+      return val;
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+  return null;
+}
+
+export function setSessionMode(mode: SessionMode | null): void {
+  memorySessionMode = mode;
+  if (typeof window === 'undefined') return;
+  try {
+    if (mode) {
+      window.localStorage.setItem(SESSION_MODE_STORAGE_KEY, mode);
+    } else {
+      window.localStorage.removeItem(SESSION_MODE_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
 }
 
 /**

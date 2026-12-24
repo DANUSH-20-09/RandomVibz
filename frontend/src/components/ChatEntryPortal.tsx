@@ -84,7 +84,7 @@ interface ChatEntryPortalProps {
  * Direct no-signup entry portal styled as the floating frosted-glass hero card.
  */
 export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
-  const { isAuthenticated, user, startGuestSession } = useAuth();
+  const { isAuthenticated, user, isPlusActive, isMembershipSession, startGuestSession } = useAuth();
   const navigate = useNavigate();
 
   const [interests, setInterests] = useState<string[]>(['chat']);
@@ -157,8 +157,12 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
       : interests;
 
     setLaunchingMode(mode);
+    const shouldVerifyAsGuest =
+      !isAuthenticated ||
+      !user?.isAdult ||
+      (!user?.username?.startsWith('guest_') && !isPlusActive && !isMembershipSession);
     try {
-      if (!isAuthenticated || !user?.isAdult) {
+      if (shouldVerifyAsGuest) {
         try {
           await startGuestSession({
             confirmAdult: true,
@@ -340,7 +344,9 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
           </div>
         </div>
 
-        {(!isAuthenticated || !user?.isAdult) && (
+        {(!isAuthenticated ||
+          !user?.isAdult ||
+          (!user?.username?.startsWith('guest_') && !isPlusActive && !isMembershipSession)) && (
           <TurnstileWidget
             appearance="interaction-only"
             size="flexible"
@@ -359,17 +365,15 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
 
       {!compact && <PlatformFeatureCards />}
 
-      {/* Optional Plus & Google Account Link Row */}
+      {/* Optional Plus Link Row (free users never prompted to log in) */}
       <div className="pt-2 border-t border-white/80 dark:border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-secondary">
         <Link to="/membership" className="inline-flex items-center gap-1.5 font-medium text-accent-700 dark:text-accent-300 hover:underline">
           <Sparkles className="w-3.5 h-3.5 text-accent-500 dark:text-accent-400" />
           <span>Explore RandomVibz Plus (Badge &amp; Girls-Only Filter)</span>
         </Link>
-        {!isAuthenticated && (
-          <Link to="/login" className="hover:text-ink underline">
-            Returning member? Sign in with Google →
-          </Link>
-        )}
+        <span className="text-[11px] text-ink-muted">
+          Anonymous human check via Cloudflare Turnstile
+        </span>
       </div>
     </GlassCard>
   );

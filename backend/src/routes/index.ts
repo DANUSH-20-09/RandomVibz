@@ -1,5 +1,6 @@
 // Random Vibz Backend - Route Registration
 import { FastifyInstance } from 'fastify';
+import { config } from '../config.js';
 import { optionalAuth, requireAdult } from '../middleware/auth.js';
 import { TurnCredentialService } from '../services/turn.js';
 import { registerAuthRoutes } from './auth.routes.js';
@@ -14,6 +15,8 @@ export async function registerRoutes(app: FastifyInstance) {
   app.get('/api/health', async () => ({
     status: 'ok',
     onlineCount: app.getOnlineCount ? app.getOnlineCount() : 0,
+    turnstileConfigured: Boolean(config.CLOUDFLARE_TURNSTILE_SECRET_KEY?.trim()),
+    turnConfigured: Boolean(config.TURN_URLS?.trim()),
     timestamp: new Date().toISOString(),
   }));
 
@@ -70,11 +73,13 @@ export async function registerRoutes(app: FastifyInstance) {
 
   const iceServersHandler = async (request: { user?: { sub?: string } }) => {
     const credentials = TurnCredentialService.generateCredentials(request.user?.sub || 'anon-caller');
+    const iceServers = TurnCredentialService.toIceServers(credentials);
     return {
       success: true,
       data: {
         ...credentials,
-        iceServers: TurnCredentialService.toIceServers(credentials),
+        iceServers,
+        relayConfigured: TurnCredentialService.hasTurnRelay(iceServers),
       },
     };
   };
