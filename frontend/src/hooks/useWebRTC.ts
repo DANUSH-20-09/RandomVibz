@@ -121,6 +121,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
   const applyingRemoteDescRef = useRef<boolean>(false);
   const pendingSignalsRef = useRef<BufferedSignal[]>([]);
   const cachedIceServersRef = useRef<RTCIceServer[] | null>(null);
+  const iceCacheExpiresAtRef = useRef<number>(0);
   const iceFetchPromiseRef = useRef<Promise<RTCIceServer[]> | null>(null);
   const iceStallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectionTimeoutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -268,7 +269,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     });
 
   const fetchIceServers = useCallback(async (): Promise<RTCIceServer[]> => {
-    if (cachedIceServersRef.current) {
+    if (cachedIceServersRef.current && Date.now() < iceCacheExpiresAtRef.current) {
       return cachedIceServersRef.current;
     }
     if (iceFetchPromiseRef.current) {
@@ -282,6 +283,8 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
           signal: AbortSignal.timeout(1500),
         });
         const data = await res.json();
+        const ttlSec = typeof data?.data?.ttl === 'number' && data.data.ttl > 180 ? data.data.ttl : 3600;
+        const cacheUntil = Date.now() + Math.min(ttlSec - 120, 3000) * 1000;
         if (data?.success && Array.isArray(data?.data?.iceServers) && data.data.iceServers.length > 0) {
           const serverList = data.data.iceServers as RTCIceServer[];
           const backendHasTurn =
@@ -296,6 +299,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
           setTurnRelayConfigured(relayActive);
           console.info(`[RandomVibz WebRTC] ICE configuration loaded (relay configured: ${relayActive})`);
           cachedIceServersRef.current = resolved;
+          iceCacheExpiresAtRef.current = cacheUntil;
           return resolved;
         }
         if (data?.success && data?.data?.urls) {
@@ -316,6 +320,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
           setTurnRelayConfigured(relayActive);
           console.info(`[RandomVibz WebRTC] ICE configuration loaded (relay configured: ${relayActive})`);
           cachedIceServersRef.current = resolved;
+          iceCacheExpiresAtRef.current = cacheUntil;
           return resolved;
         }
       } catch {
@@ -497,7 +502,10 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       isInitiatorRef.current = isInitiator;
       setConnectionTimedOut(false);
 
-      const iceServers = cachedIceServersRef.current ?? (await fetchIceServers());
+      const iceServers =
+        cachedIceServersRef.current && Date.now() < iceCacheExpiresAtRef.current
+          ? cachedIceServersRef.current
+          : await fetchIceServers();
       if (activeSessionIdRef.current !== activeSessionId) return;
 
       const pc = new RTCPeerConnection({

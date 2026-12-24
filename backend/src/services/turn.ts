@@ -23,6 +23,7 @@ export interface IceServerEntry {
 
 export class TurnCredentialService {
   private static readonly TTL_SECONDS = 86400; // 24 hours
+  private static readonly BATON_TTL_SECONDS = 3600; // 1 hour per Baton docs
   private static readonly USERNAME_PREFIX = 'rv';
 
   /**
@@ -49,10 +50,42 @@ export class TurnCredentialService {
   }
 
   /**
-   * Generate static TURN credentials (e.g., Metered OpenRelay / managed TURN) or
-   * ephemeral coturn REST HMAC-SHA1 credentials when TURN_USERNAME is not fixed.
+   * Generates static TURN credentials (e.g., Metered), Baton (`getbaton.io`) HMAC-SHA1
+   * short-lived credentials, or coturn HMAC credentials.
    */
   static generateCredentials(userId: string): TurnCredentials {
+    const configuredUrls = (config.TURN_URLS || '')
+      .split(',')
+      .map((u) => u.trim())
+      .filter(Boolean);
+    const batonProject = config.BATON_PROJECT?.trim();
+    const batonSecret = config.BATON_TURN_SECRET?.trim();
+
+    if (configuredUrls.length === 0 && batonProject && batonSecret) {
+      const relayHost = (config.BATON_RELAY_HOST?.trim() || 'global.turn.getbaton.io').replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+      const expiry = Math.floor(Date.now() / 1000) + this.BATON_TTL_SECONDS;
+      const username = `${expiry}:${batonProject}`;
+      const credential = crypto
+        .createHmac('sha1', batonSecret)
+        .update(username)
+        .digest('base64');
+
+      return {
+        urls: [
+          ...new Set([
+            ...DEFAULT_STUN_URLS,
+            `stun:${relayHost}:3478`,
+            `turn:${relayHost}:3478?transport=udp`,
+            `turn:${relayHost}:3478?transport=tcp`,
+            `turns:${relayHost}:443?transport=tcp`,
+          ]),
+        ],
+        username,
+        credential,
+        ttl: this.BATON_TTL_SECONDS,
+      };
+    }
+
     const configuredUsername = config.TURN_USERNAME?.trim();
     const configuredCredential = config.TURN_CREDENTIAL?.trim();
 
@@ -75,11 +108,6 @@ export class TurnCredentialService {
         .update(username)
         .digest('base64');
     }
-
-    const configuredUrls = (config.TURN_URLS || '')
-      .split(',')
-      .map((u) => u.trim())
-      .filter(Boolean);
 
     const urls = [...new Set([...DEFAULT_STUN_URLS, ...configuredUrls])];
 

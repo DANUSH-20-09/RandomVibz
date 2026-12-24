@@ -87,5 +87,27 @@ describe('TurnCredentialService', () => {
         credential: 'openrelay_pass_456',
       });
     });
+
+    it('mints Baton (getbaton.io) HMAC-SHA1 credentials when BATON_PROJECT and BATON_TURN_SECRET are set', async () => {
+      vi.resetModules();
+      vi.doMock('../../config.js', () => ({
+        config: {
+          NODE_ENV: 'production',
+          BATON_PROJECT: 'p_demo123.1',
+          BATON_TURN_SECRET: 'baton-super-secret',
+          BATON_RELAY_HOST: 'global.turn.getbaton.io',
+        },
+      }));
+      const { TurnCredentialService: BatonTurn } = await import('../turn.js');
+      const creds = BatonTurn.generateCredentials('anon-caller');
+      expect(creds.ttl).toBe(3600);
+      expect(creds.username).toMatch(/^\d+:p_demo123\.1$/);
+      expect(creds.urls).toContain('turn:global.turn.getbaton.io:3478?transport=udp');
+      expect(creds.urls).toContain('turn:global.turn.getbaton.io:3478?transport=tcp');
+      expect(creds.urls).toContain('turns:global.turn.getbaton.io:443?transport=tcp');
+
+      const iceServers = BatonTurn.toIceServers(creds);
+      expect(BatonTurn.hasTurnRelay(iceServers)).toBe(true);
+    });
   });
 });

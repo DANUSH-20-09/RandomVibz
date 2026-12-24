@@ -1,6 +1,6 @@
 // Random Vibz Backend - Main Entry Point
 import Fastify from 'fastify';
-import { config } from './config.js';
+import { config, isTurnConfigured } from './config.js';
 import { registerPlugins } from './plugins/index.js';
 import { registerRoutes } from './routes/index.js';
 import { setupWebSocket } from './websocket/index.js';
@@ -27,7 +27,7 @@ async function start() {
       status: 'ok',
       onlineCount: app.getOnlineCount ? app.getOnlineCount() : 0,
       turnstileConfigured: Boolean(config.CLOUDFLARE_TURNSTILE_SECRET_KEY?.trim()),
-      turnConfigured: Boolean(config.TURN_URLS?.trim()),
+      turnConfigured: isTurnConfigured(),
       timestamp: new Date().toISOString(),
     }));
 
@@ -44,9 +44,9 @@ async function start() {
         'CLOUDFLARE_TURNSTILE_SECRET_KEY is not configured. Set CLOUDFLARE_TURNSTILE_SECRET_KEY on Render to verify Turnstile tokens in production.'
       );
     }
-    if (!config.TURN_URLS?.trim()) {
+    if (!isTurnConfigured()) {
       logger.warn(
-        'TURN_URLS is not configured. Set TURN_URLS, TURN_USERNAME, and TURN_CREDENTIAL on Render for reliable 5G/CGNAT WebRTC video calls.'
+        'No TURN server configured. Set BATON_PROJECT + BATON_TURN_SECRET or TURN_URLS + TURN_USERNAME + TURN_CREDENTIAL on Render for reliable 5G/CGNAT WebRTC video calls.'
       );
     }
   } catch (err) {

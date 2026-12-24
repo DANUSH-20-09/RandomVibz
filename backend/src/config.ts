@@ -40,10 +40,13 @@ const envSchema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
 
-  // TURN Server (for WebRTC)
+  // TURN Server (for WebRTC — supports either generic TURN_URLS or Baton getbaton.io)
   TURN_URLS: z.string().optional(),
   TURN_USERNAME: z.string().optional(),
   TURN_CREDENTIAL: z.string().optional(),
+  BATON_PROJECT: z.string().optional(),
+  BATON_TURN_SECRET: z.string().optional(),
+  BATON_RELAY_HOST: z.string().default('global.turn.getbaton.io'),
 
   // Frontend URL(s) (comma-separated for multi-origin CORS & Checkout redirects)
   FRONTEND_URL: z
@@ -108,6 +111,9 @@ const testConfig = {
   TURN_URLS: undefined,
   TURN_USERNAME: undefined,
   TURN_CREDENTIAL: undefined,
+  BATON_PROJECT: undefined,
+  BATON_TURN_SECRET: undefined,
+  BATON_RELAY_HOST: 'global.turn.getbaton.io',
   FRONTEND_URL: 'http://localhost:5173',
   RATE_LIMIT_MAX: 100,
   RATE_LIMIT_WINDOW: '1 minute',
@@ -130,6 +136,13 @@ if (!parsed.success) {
 export const config = parsed.success ? parsed.data : testConfig;
 
 export type Config = typeof config;
+
+export function isTurnConfigured(): boolean {
+  return (
+    Boolean(config.TURN_URLS?.trim()) ||
+    Boolean(config.BATON_PROJECT?.trim() && config.BATON_TURN_SECRET?.trim())
+  );
+}
 
 export function parseFrontendOrigins(rawFrontendUrl: string): string[] {
   return rawFrontendUrl
