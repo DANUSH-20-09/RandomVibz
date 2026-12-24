@@ -222,19 +222,41 @@ export function VideoChatPage() {
     }
   }, [messages, partnerTyping]);
 
-  const sendJoinVideoQueue = useCallback((socket: WebSocket) => {
-    if (socket.readyState !== WebSocket.OPEN) return;
-    socket.send(
-      JSON.stringify({
-        type: 'JOIN_VIDEO_QUEUE',
-        preferences: {
-          ...(languageRef.current ? { language: languageRef.current } : {}),
-          ...(interestsRef.current.length > 0 ? { interests: interestsRef.current } : {}),
-          ...(girlsOnlyRef.current ? { girlsOnly: true } : {}),
-        },
-      })
-    );
-  }, []);
+  const buildPreferences = useCallback(
+    (langOverride?: string, interestsOverride?: string[], girlsOnlyOverride?: boolean) => {
+      const lang = langOverride !== undefined ? langOverride : languageRef.current;
+      const tags = interestsOverride !== undefined ? interestsOverride : interestsRef.current;
+      const girls = girlsOnlyOverride !== undefined ? girlsOnlyOverride : girlsOnlyRef.current;
+      return {
+        ...(lang ? { language: lang } : {}),
+        ...(tags.length > 0 ? { interests: tags } : {}),
+        ...(girls ? { girlsOnly: true } : {}),
+      };
+    },
+    []
+  );
+
+  const sendJoinVideoQueue = useCallback(
+    (socket: WebSocket, prefsOverride?: ReturnType<typeof buildPreferences>) => {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      socket.send(
+        JSON.stringify({
+          type: 'JOIN_VIDEO_QUEUE',
+          preferences: prefsOverride ?? buildPreferences(),
+        })
+      );
+    },
+    [buildPreferences]
+  );
+
+  const syncLiveQueueIfSearching = useCallback(
+    (nextLang?: string, nextInterests?: string[], nextGirls?: boolean) => {
+      if (callStateRef.current === 'queued' && wsRef.current?.readyState === WebSocket.OPEN) {
+        sendJoinVideoQueue(wsRef.current, buildPreferences(nextLang, nextInterests, nextGirls));
+      }
+    },
+    [buildPreferences, sendJoinVideoQueue]
+  );
 
   const connectAndQueue = useCallback(async () => {
     setWsError(null);
@@ -521,6 +543,7 @@ export function VideoChatPage() {
           JSON.stringify({
             type: 'NEXT_USER',
             sessionId: curSession,
+            preferences: buildPreferences(),
           })
         );
       } else {
@@ -530,7 +553,7 @@ export function VideoChatPage() {
       clearNextPending();
       void connectAndQueue();
     }
-  }, [appendSystemMessage, cleanupPeerConnection, clearNextPending, connectAndQueue, resetTyping, sendJoinVideoQueue, updateCallState]);
+  }, [appendSystemMessage, buildPreferences, cleanupPeerConnection, clearNextPending, connectAndQueue, resetTyping, sendJoinVideoQueue, updateCallState]);
 
   const handleEndCall = useCallback(() => {
     clearNextPending();
@@ -655,10 +678,37 @@ export function VideoChatPage() {
     updateCallState('idle');
   };
 
+  const handleLanguageChange = (nextLang: string) => {
+    languageRef.current = nextLang;
+    setLanguage(nextLang);
+    syncLiveQueueIfSearching(nextLang, undefined, undefined);
+  };
+
   const addInterest = (raw: string) => {
     const clean = raw.trim().toLowerCase().replace(/[^a-z0-9_ -]/g, '');
     if (!clean) return;
-    setInterests((prev) => (prev.includes(clean) || prev.length >= 10 ? prev : [...prev, clean]));
+    setInterests((prev) => {
+      if (prev.includes(clean) || prev.length >= 10) return prev;
+      const updated = [...prev, clean];
+      interestsRef.current = updated;
+      syncLiveQueueIfSearching(undefined, updated, undefined);
+      return updated;
+    });
+  };
+
+  const removeInterest = (tag: string) => {
+    setInterests((prev) => {
+      const updated = prev.filter((t) => t !== tag);
+      interestsRef.current = updated;
+      syncLiveQueueIfSearching(undefined, updated, undefined);
+      return updated;
+    });
+  };
+
+  const handleGirlsOnlyChange = (nextVal: boolean) => {
+    girlsOnlyRef.current = nextVal;
+    setGirlsOnly(nextVal);
+    syncLiveQueueIfSearching(undefined, undefined, nextVal);
   };
 
   const handleTagKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -1138,7 +1188,7 @@ export function VideoChatPage() {
                   <span className="text-[11px] font-medium text-ink-secondary">Language</span>
                   <select
                     value={language}
-                    onChange={(e) => setLanguage(e.target.value)}
+                    onChange={(e) => handleLanguageChange(e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded-xl bg-cream dark:bg-slate-800 border border-white/90 dark:border-white/15 shadow-glass-sm text-xs text-ink focus:outline-none focus:ring-2 focus:ring-accent-500/30"
                   >
                     {LANGUAGE_OPTIONS.map((opt) => (
@@ -1184,7 +1234,7 @@ export function VideoChatPage() {
                       {tag}
                       <button
                         type="button"
-                        onClick={() => setInterests((prev) => prev.filter((t) => t !== tag))}
+                        onClick={() => removeInterest(tag)}
                         aria-label={`Remove ${tag}`}
                       >
                         <X className="w-3 h-3" />
@@ -1199,7 +1249,7 @@ export function VideoChatPage() {
                   <input
                     type="checkbox"
                     checked={girlsOnly}
-                    onChange={(e) => setGirlsOnly(e.target.checked)}
+                    onChange={(e) => handleGirlsOnlyChange(e.target.checked)}
                     className="rounded border-border-subtle text-accent-500 focus:ring-accent-500"
                   />
                   <span>Girls-only matching preference (Plus)</span>

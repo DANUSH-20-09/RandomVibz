@@ -608,7 +608,15 @@ async function handleMessage(
       break;
 
     case 'NEXT_USER':
-      await handleNextUser(ws, message.sessionId, fastify, matchingService, savedPreferences, pubsub);
+      await handleNextUser(
+        ws,
+        message.sessionId,
+        message.preferences,
+        fastify,
+        matchingService,
+        savedPreferences,
+        pubsub
+      );
       break;
 
     case 'END_SESSION': {
@@ -664,6 +672,7 @@ async function handleJoinQueue(
       return;
     }
 
+    clearMatchRetryTimer(ws);
     const sanitized = await matchingService.joinQueue(userId, preferences || {}, isVideo);
     savedPreferences.set(userId, { preferences: sanitized, isVideo });
     ws.activeMode = isVideo ? 'video' : 'text';
@@ -935,6 +944,7 @@ async function handleTextMessage(
 async function handleNextUser(
   ws: AuthenticatedWebSocket,
   sessionId: string,
+  nextPreferences: MatchPreferences | undefined,
   fastify: FastifyInstance,
   matchingService: MatchingService,
   savedPreferences: Map<string, SavedQueuePref>,
@@ -950,25 +960,33 @@ async function handleNextUser(
   // Clear synchronously before async DB/Redis work so stale signals/disconnects for targetSession drop immediately
   ws.activeSessionId = undefined;
 
+  const priorPref = savedPreferences.get(userId);
+  const currentLang = priorPref?.preferences?.language;
+  const resolvedPreferences = nextPreferences ?? priorPref?.preferences ?? {};
+  const isVideo = priorPref ? priorPref.isVideo : ws.activeMode === 'video';
+
   let notifyPartnerId: string | null = null;
   try {
     if (targetSession) {
-      notifyPartnerId = await endSessionOnly(targetSession, userId, true, fastify, matchingService);
+      notifyPartnerId = await endSessionOnly(
+        targetSession,
+        userId,
+        true,
+        fastify,
+        matchingService,
+        currentLang
+      );
     }
 
-    const pref = savedPreferences.get(userId) ?? {
-      preferences: {},
-      isVideo: ws.activeMode === 'video',
-    };
-
-    const sanitized = await matchingService.joinQueue(userId, pref.preferences, pref.isVideo);
-    ws.activeMode = pref.isVideo ? 'video' : 'text';
+    const sanitized = await matchingService.joinQueue(userId, resolvedPreferences, isVideo);
+    savedPreferences.set(userId, { preferences: sanitized, isVideo });
+    ws.activeMode = isVideo ? 'video' : 'text';
     send(ws, {
       type: 'QUEUE_JOINED',
-      queueType: pref.isVideo ? 'video' : 'text',
+      queueType: isVideo ? 'video' : 'text',
       reason: 'next',
     });
-    await attemptMatch(ws, userId, sanitized, pref.isVideo, matchingService, pubsub);
+    await attemptMatch(ws, userId, sanitized, isVideo, matchingService, pubsub);
   } catch (err) {
     logger.error({ err, userId }, 'Failed to re-enter queue after Next');
     send(ws, { type: 'ERROR', code: 'QUEUE_ERROR', message: 'Unable to find next user right now' });
@@ -992,7 +1010,8 @@ async function endSessionOnly(
   userId: string,
   markSkip: boolean,
   fastify: FastifyInstance,
-  matchingService: MatchingService
+  matchingService: MatchingService,
+  skipLanguage?: string
 ): Promise<string | null> {
   if (!sessionId) return null;
 
@@ -1017,7 +1036,7 @@ async function endSessionOnly(
   if (!partnerId) return null;
 
   if (markSkip) {
-    await matchingService.markSkippedPair(userId, partnerId);
+    await matchingService.markSkippedPair(userId, partnerId, skipLanguage);
   }
 
   return partnerId;
@@ -1034,7 +1053,7 @@ async function endSessionAndNotify(
   const partnerId = await endSessionOnly(
     sessionId,
     userId,
-    reason === 'next' || reason === 'disconnect',
+    reason === 'next',
     fastify,
     matchingService
   );

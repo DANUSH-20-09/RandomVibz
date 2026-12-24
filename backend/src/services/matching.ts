@@ -65,8 +65,12 @@ export class MatchingService {
   private static readonly USER_SKIP_COOLDOWN_PREFIX = 'user:skip_pair';
 
   private static readonly VIBE_RELAX_MS = 8000;
-  private static readonly LANG_RELAX_MS = 10000;
   private static readonly SKIP_COOLDOWN_SECONDS = 120;
+
+  private static normalizeLanguage(lang?: string): string {
+    const trimmed = lang?.trim().toLowerCase();
+    return !trimmed || trimmed === 'any' ? 'any' : trimmed;
+  }
 
   constructor(redis: Redis, prisma: PrismaClient) {
     this.redis = redis;
@@ -144,18 +148,19 @@ export class MatchingService {
     };
   }
 
-  private static skipPairKey(userA: string, userB: string): string {
+  private static skipPairKey(userA: string, userB: string, language?: string): string {
     const [first, second] = userA < userB ? [userA, userB] : [userB, userA];
-    return `${MatchingService.USER_SKIP_COOLDOWN_PREFIX}:${first}:${second}`;
+    const langScope = MatchingService.normalizeLanguage(language);
+    return `${MatchingService.USER_SKIP_COOLDOWN_PREFIX}:${langScope}:${first}:${second}`;
   }
 
   /**
-   * Prevents two users who just skipped each other from being rematched instantly when alone in queue.
+   * Prevents two users who just skipped each other from being rematched instantly in the same language queue.
    */
-  async markSkippedPair(userA: string, userB: string): Promise<void> {
+  async markSkippedPair(userA: string, userB: string, language?: string): Promise<void> {
     if (!userA || !userB || userA === userB) return;
     await this.redis.set(
-      MatchingService.skipPairKey(userA, userB),
+      MatchingService.skipPairKey(userA, userB, language),
       '1',
       'EX',
       MatchingService.SKIP_COOLDOWN_SECONDS
@@ -182,9 +187,10 @@ export class MatchingService {
       .filter(Boolean)
       .slice(0, 10);
 
+    const normalizedLang = preferences.language?.trim().toLowerCase();
     const sanitizedPrefs: MatchPreferences = {
       country: preferences.country,
-      language: preferences.language,
+      language: normalizedLang && normalizedLang !== 'any' ? normalizedLang : undefined,
       girlsOnly: false,
       interests: normalizedInterests.length > 0 ? [...new Set(normalizedInterests)] : undefined,
     };
@@ -343,6 +349,7 @@ export class MatchingService {
         // Load candidate metadata if present
         let candidatePrefs: MatchPreferences = parsedEntry?.preferences ?? {};
         let candidateJoinedAt = parsedEntry?.timestamp ?? Date.now();
+        let hasQueueMetadata = Boolean(parsedEntry);
         if (!parsedEntry) {
           const metaStr = await this.redis.get(`${MatchingService.QUEUE_META_PREFIX}:${candidateId}`);
           if (metaStr) {
@@ -350,6 +357,7 @@ export class MatchingService {
               const meta = JSON.parse(metaStr) as QueueEntry;
               if (meta.isVideo !== isVideo) continue;
               candidatePrefs = meta.preferences ?? {};
+              hasQueueMetadata = true;
               if (typeof meta.timestamp === 'number') {
                 candidateJoinedAt = meta.timestamp;
               }
@@ -392,24 +400,17 @@ export class MatchingService {
           continue;
         }
 
-        // Progressive queue relaxation:
-        // 1) Language: require exact match initially; after 10s allow English / Any fallback
-        const callerLang = preferences.language?.trim().toLowerCase() || '';
-        const partnerEffectiveLang = (candidatePrefs.language || partnerRow.language || '')
-          .trim()
-          .toLowerCase();
-        const exactLangMatch = Boolean(callerLang && partnerEffectiveLang && callerLang === partnerEffectiveLang);
+        // Strict language isolation:
+        // Telugu matches ONLY Telugu, Hindi matches ONLY Hindi, English matches ONLY English,
+        // and Global Queue ('any') matches Global Queue ('any').
+        const callerLang = MatchingService.normalizeLanguage(preferences.language);
+        const partnerLang = MatchingService.normalizeLanguage(
+          hasQueueMetadata ? candidatePrefs.language : partnerRow.language
+        );
+        const exactLangMatch = callerLang === partnerLang;
 
-        if (callerLang && callerLang !== 'any' && partnerEffectiveLang && partnerEffectiveLang !== 'any') {
-          const callerAllowsFallback =
-            callerWaitMs >= MatchingService.LANG_RELAX_MS &&
-            (partnerEffectiveLang === 'en' || !candidatePrefs.language);
-          const mutualFallback =
-            callerWaitMs >= MatchingService.LANG_RELAX_MS &&
-            candidateWaitMs >= MatchingService.LANG_RELAX_MS;
-          if (!exactLangMatch && !callerAllowsFallback && !mutualFallback) {
-            continue;
-          }
+        if (!exactLangMatch) {
+          continue;
         }
 
         // 2) Vibes: require >= 1 shared tag during first 8s when both specify tags; relax after 8s
@@ -438,10 +439,8 @@ export class MatchingService {
 
         // Score compatibility prioritizing shared vibes first, then exact language & country affinity
         let score = sharedVibes * 15;
-        if (exactLangMatch) {
+        if (exactLangMatch && callerLang !== 'any') {
           score += 6;
-        } else if (partnerEffectiveLang === 'en') {
-          score += 1;
         }
         if (preferences.country && partnerRow.country === preferences.country) {
           score += 1;
@@ -456,7 +455,9 @@ export class MatchingService {
         };
 
         if (lastPartnerId && candidateId === lastPartnerId) {
-          const skipCooldown = await this.redis.get(MatchingService.skipPairKey(userId, candidateId));
+          const skipCooldown = await this.redis.get(
+            MatchingService.skipPairKey(userId, candidateId, callerLang)
+          );
           if (!skipCooldown) {
             recentFallback.push(scored);
           }

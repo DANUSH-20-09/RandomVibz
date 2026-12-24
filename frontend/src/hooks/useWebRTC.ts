@@ -102,7 +102,10 @@ function preferCompatibleVideoCodecs(pc: RTCPeerConnection) {
       }
     }
 
-    const ordered = [...h264, ...vp8, ...rest];
+    const isAppleWebKit =
+      typeof navigator !== 'undefined' &&
+      /iPad|iPhone|iPod/.test(navigator.userAgent);
+    const ordered = isAppleWebKit ? [...h264, ...vp8, ...rest] : [...vp8, ...h264, ...rest];
     for (const transceiver of pc.getTransceivers()) {
       if (
         (transceiver.sender?.track?.kind === 'video' || transceiver.receiver?.track?.kind === 'video') &&

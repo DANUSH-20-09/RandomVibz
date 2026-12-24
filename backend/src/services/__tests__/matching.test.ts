@@ -188,7 +188,7 @@ describe('MatchingService', () => {
     expect(match).toBeNull();
   });
 
-  it('progressively relaxes vibe tags after 8s and language after 10s while scoring shared vibes higher', async () => {
+  it('relaxes vibe tags after 8s within the same language while keeping languages strictly isolated', async () => {
     const kv = new Map<string, string>();
     const zsets = new Map<string, string[]>();
     const sets = new Map<string, Set<string>>();
@@ -228,6 +228,7 @@ describe('MatchingService', () => {
       username: where.id,
       displayName: where.id,
       country: 'IN',
+      language: 'en', // Even if DB profile defaults to 'en', strict queue prefs rule
       gender: 'UNSPECIFIED',
       isActive: true,
       isSuspended: false,
@@ -243,30 +244,36 @@ describe('MatchingService', () => {
       await matchingService.joinQueue('u-te-music', { language: 'te', interests: ['music'] }, false);
       await matchingService.joinQueue('u-te-gaming', { language: 'te', interests: ['gaming'] }, false);
       await matchingService.joinQueue('u-en-gaming', { language: 'en', interests: ['gaming'] }, false);
+      await matchingService.joinQueue('u-global', {}, false);
 
-      // t=0: strict vibes + language -> u-te-music does not match u-te-gaming or u-en-gaming
+      // t=0: strict vibes + language -> u-te-music does not match u-te-gaming or u-en-gaming or u-global
       const t0Match = await matchingService.findMatch('u-te-music', { language: 'te', interests: ['music'] }, false);
       expect(t0Match).toBeNull();
 
-      // t=+8.5s: vibes relax for same language ('te'), still excludes 'en'
+      // t=+8.5s: vibes relax within same language ('te'), still strictly excludes 'en' and Global
       nowSpy.mockReturnValue(baseTime + 8500);
       const t8Match = await matchingService.findMatch('u-te-music', { language: 'te', interests: ['music'] }, false);
       expect(t8Match).not.toBeNull();
       expect(t8Match.partnerId).toBe('u-te-gaming');
 
-      // Put u-te-only and u-en-gaming and advance past 10s so language fallback unlocks
+      // t=+12s: Telugu solo does NOT leak into English or Global queue; Hindi matches Hindi strictly
       nowSpy.mockReturnValue(baseTime);
       await matchingService.joinQueue('u-te-solo', { language: 'te' }, false);
-      nowSpy.mockReturnValue(baseTime + 10_500);
-      const t10Match = await matchingService.findMatch('u-te-solo', { language: 'te' }, false);
-      expect(t10Match).not.toBeNull();
-      expect(t10Match.partnerId).toBe('u-en-gaming');
+      await matchingService.joinQueue('u-hi-1', { language: 'hi' }, false);
+      await matchingService.joinQueue('u-hi-2', { language: 'hi' }, false);
+      nowSpy.mockReturnValue(baseTime + 12_000);
+      const isolatedTe = await matchingService.findMatch('u-te-solo', { language: 'te' }, false);
+      expect(isolatedTe).toBeNull();
+
+      const hindiMatch = await matchingService.findMatch('u-hi-1', { language: 'hi' }, false);
+      expect(hindiMatch).not.toBeNull();
+      expect(hindiMatch.partnerId).toBe('u-hi-2');
     } finally {
       nowSpy.mockRestore();
     }
   });
 
-  it('prevents immediate rematch after markSkippedPair while still matching newly joined 3rd strangers and preserving concurrent queue state on endSession', async () => {
+  it('prevents immediate rematch in same language after skip while allowing immediate match after switching language or with a 3rd stranger', async () => {
     const kv = new Map<string, string>();
     const zsets = new Map<string, string[]>();
 
@@ -323,10 +330,10 @@ describe('MatchingService', () => {
     const firstMatch = await matchingService.findMatch('user-a', { language: 'en' }, true);
     expect(firstMatch?.partnerId).toBe('user-b');
 
-    // User A skips User B cleanly; simultaneous endSession from User B sees count=0 and does not double-end
+    // User A skips User B cleanly in 'en'; simultaneous endSession from User B sees count=0 and does not double-end
     const wonPartner = await matchingService.endSession('vid-s1', true, 'user-a');
     expect(wonPartner).toBe('user-b');
-    await matchingService.markSkippedPair('user-a', 'user-b');
+    await matchingService.markSkippedPair('user-a', 'user-b', 'en');
 
     await matchingService.joinQueue('user-a', { language: 'en' }, true);
     await matchingService.joinQueue('user-b', { language: 'en' }, true);
@@ -335,11 +342,24 @@ describe('MatchingService', () => {
     expect(lostPartner).toBeNull();
     expect(kv.get('user:active:user-b')).toBe('queued');
 
-    // Alone in queue right after skip -> A does not immediately rematch B
+    // Alone in queue right after skip in 'en' -> A does not immediately rematch B
     const immediateRematch = await matchingService.findMatch('user-a', { language: 'en' }, true);
     expect(immediateRematch).toBeNull();
 
-    // New stranger C joins while A is searching -> A connects with C immediately
+    // Switching BOTH devices to Telugu ('te') immediately allows matching 'te' <-> 'te'
+    mockPrisma.videoSession.create.mockResolvedValue({ id: 'vid-te-1' });
+    await matchingService.joinQueue('user-a', { language: 'te' }, true);
+    await matchingService.joinQueue('user-b', { language: 'te' }, true);
+    const teluguMatch = await matchingService.findMatch('user-a', { language: 'te' }, true);
+    expect(teluguMatch?.partnerId).toBe('user-b');
+    expect(teluguMatch?.sessionId).toBe('vid-te-1');
+
+    // End Telugu call cleanly before re-joining English queue
+    mockPrisma.videoSession.updateMany.mockResolvedValueOnce({ count: 1 });
+    await matchingService.endSession('vid-te-1', true, 'user-a');
+
+    // New stranger C joins while A is searching in 'en' -> A connects with C immediately
+    await matchingService.joinQueue('user-a', { language: 'en' }, true);
     mockPrisma.videoSession.create.mockResolvedValue({ id: 'vid-s2' });
     await matchingService.joinQueue('user-c', { language: 'en' }, true);
     const matchWithC = await matchingService.findMatch('user-a', { language: 'en' }, true);

@@ -314,6 +314,7 @@ export const TextMessageMessage = z.object({
 export const NextUserMessage = z.object({
   type: z.literal('NEXT_USER'),
   sessionId: z.string(),
+  preferences: MatchPreferencesSchema.optional(),
 });
 
 export const EndSessionMessage = z.object({
