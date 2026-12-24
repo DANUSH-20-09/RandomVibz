@@ -28,6 +28,7 @@ import { DURATION_ORDER, formatForeignLocalEstimate } from '../utils/geo';
 import { openRazorpayModal } from '../utils/razorpayCheckout';
 import { EmailAuthForm } from '../components/EmailAuthForm';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
+import { TurnstileWidget } from '../components/TurnstileWidget';
 import { GlassCard, GlassBadge, GlassButton, LoadingView, PageTransition } from '../components/ui';
 
 interface PlanConfig {
@@ -63,6 +64,8 @@ export function MembershipPage() {
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [checkoutTurnstileToken, setCheckoutTurnstileToken] = useState<string | null>(null);
+  const [checkoutTurnstileResetKey, setCheckoutTurnstileResetKey] = useState(0);
 
   const isGuestOrUnauthenticated = !isAuthenticated || !user || user.username.startsWith('guest_');
 
@@ -135,6 +138,7 @@ export function MembershipPage() {
           provider,
           durationTier: selectedDuration,
           paymentMethod,
+          turnstileToken: checkoutTurnstileToken || undefined,
         }),
       });
       const json = await res.json();
@@ -146,6 +150,9 @@ export function MembershipPage() {
       }
 
       if (!res.ok || !json.success) {
+        if (json?.error?.code?.startsWith?.('TURNSTILE')) {
+          setCheckoutTurnstileResetKey((k) => k + 1);
+        }
         throw new Error(json.error?.message || 'Unable to start payment checkout.');
       }
 
@@ -520,6 +527,14 @@ export function MembershipPage() {
               </div>
 
               <div className="space-y-2 pt-1 text-center">
+                {!isGuestOrUnauthenticated && (
+                  <TurnstileWidget
+                    appearance="interaction-only"
+                    size="compact"
+                    resetKey={checkoutTurnstileResetKey}
+                    onToken={setCheckoutTurnstileToken}
+                  />
+                )}
                 <GlassButton
                   variant="primary"
                   fullWidth
@@ -636,6 +651,14 @@ export function MembershipPage() {
               </div>
 
               <div className="space-y-2 pt-1 text-center">
+                {!isGuestOrUnauthenticated && (
+                  <TurnstileWidget
+                    appearance="interaction-only"
+                    size="compact"
+                    resetKey={checkoutTurnstileResetKey}
+                    onToken={setCheckoutTurnstileToken}
+                  />
+                )}
                 <GlassButton
                   variant="primary"
                   fullWidth

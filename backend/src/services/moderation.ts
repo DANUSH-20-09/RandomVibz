@@ -1,26 +1,69 @@
 // Random Vibz Backend - Automated Multi-Report Moderation & Sanitization Helpers
+import crypto from 'crypto';
 import type { PrismaClient } from '@prisma/client';
+import type { Redis } from 'ioredis';
+import { config } from '../config.js';
 import { logger } from '../utils/logger.js';
 
 export const AUTO_SUSPEND_REPORT_THRESHOLD = 3;
 export const REPORT_LOOKBACK_HOURS = 24;
+export const TEMP_BAN_COOLDOWN_SECONDS = 86400;
+export const REPORT_COOLDOWN_PREFIX = 'user:report_cooldown';
 
 /**
- * Strip unsafe control characters from chat text while preserving emojis, Unicode scripts, and newlines.
+ * Strip unsafe control & HTML angle characters from chat text while preserving emojis & Unicode scripts.
  */
 export function sanitizeChatText(input: string): string {
-  // Remove ASCII C0/DEL control bytes except newline and tab
   // eslint-disable-next-line no-control-regex
-  return input.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
+  return input.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').replace(/[<>]/g, '').trim();
+}
+
+export function sanitizeVibeTag(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001F\u007F<>"'`&]/g, '')
+    .replace(/\s+/g, ' ')
+    .slice(0, 32);
+}
+
+export function sanitizeDisplayName(raw: string): string {
+  return raw
+    .trim()
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001F\u007F<>"'`&]/g, '')
+    .slice(0, 50);
+}
+
+export function hashIpAddress(ip?: string | null): string | null {
+  const clean = ip?.trim();
+  if (!clean) return null;
+  return crypto
+    .createHmac('sha256', config.JWT_SECRET)
+    .update(clean)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+export async function isUserTempBanned(redis: Redis | undefined | null, userId: string): Promise<boolean> {
+  if (!redis || typeof redis.get !== 'function') return false;
+  try {
+    const val = await redis.get(`${REPORT_COOLDOWN_PREFIX}:${userId}`);
+    return val === '1';
+  } catch {
+    return false;
+  }
 }
 
 /**
  * Evaluates recent distinct reporters against a target user and triggers a temporary
- * safety suspension if abuse thresholds are crossed.
+ * safety suspension + Redis cooldown if abuse thresholds are crossed.
  */
 export async function evaluateReportThreshold(
   prisma: PrismaClient,
-  targetUserId: string
+  targetUserId: string,
+  redis?: Redis | null
 ): Promise<{ autoSuspended: boolean; uniqueReporters: number }> {
   if (!prisma.report?.findMany || !prisma.user?.update) {
     return { autoSuspended: false, uniqueReporters: 0 };
@@ -46,6 +89,12 @@ export async function evaluateReportThreshold(
           suspendedReason: 'AUTO_MODERATION_COOLDOWN',
         },
       });
+
+      if (redis && typeof redis.set === 'function') {
+        await redis
+          .set(`${REPORT_COOLDOWN_PREFIX}:${targetUserId}`, '1', 'EX', TEMP_BAN_COOLDOWN_SECONDS)
+          .catch(() => {});
+      }
 
       await prisma.systemLog?.create?.({
         data: {

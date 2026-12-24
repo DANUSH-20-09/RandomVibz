@@ -8,13 +8,17 @@ import {
   GuestAuthSchema,
   EmailRegisterSchema,
   EmailLoginSchema,
+  RequestEmailOtpSchema,
+  VerifyEmailOtpSchema,
   type GoogleAuthInput,
   type OnboardingInput,
   type GuestAuthInput,
   type EmailRegisterInput,
   type EmailLoginInput,
+  type RequestEmailOtpInput,
+  type VerifyEmailOtpInput,
 } from '@randomvibz/shared';
-import { UserStatus } from '@prisma/client';
+import { UserStatus, type UserRole } from '@prisma/client';
 import { config, isGoogleOAuthConfigured } from '../config.js';
 import { authenticate, extractAccessToken, optionalAuth } from '../middleware/auth.js';
 import { googleOAuthService } from '../services/google-oauth.js';
@@ -31,25 +35,124 @@ import {
 import { isAtLeast18 } from '../utils/age.js';
 import { getMembershipStatusForUser } from '../services/payment.service.js';
 import { hashPassword, verifyPassword } from '../services/password.js';
+import { verifyTurnstileToken } from '../services/turnstile.js';
+import { sendOtpEmail } from '../lib/email.js';
+import { consumeRateLimit } from '../utils/rate-limiter.js';
+import { hashIpAddress, sanitizeDisplayName } from '../services/moderation.js';
 import { logger } from '../utils/logger.js';
 
+const OTP_TTL_MINUTES = 10;
+const OTP_MAX_ATTEMPTS = 5;
+
+function hashOtpCode(email: string, code: string): string {
+  return crypto
+    .createHmac('sha256', config.JWT_SECRET)
+    .update(`${email.trim().toLowerCase()}:${code.trim()}`)
+    .digest('hex');
+}
+
+function serializeAuthUser(
+  user: {
+    id: string;
+    email?: string;
+    username: string;
+    displayName: string | null;
+    bio: string | null;
+    avatarUrl: string | null;
+    country: string | null;
+    language: string;
+    status: UserStatus;
+    role: UserRole;
+    isAdult: boolean;
+    onboardingCompleted: boolean;
+    gender: string;
+    showCountry: boolean;
+    showLanguage: boolean;
+    allowRandomMatch: boolean;
+    createdAt: Date;
+  },
+  membershipStatus: Awaited<ReturnType<typeof getMembershipStatusForUser>>
+) {
+  const isGuest = Boolean(user.email?.endsWith('@guest.randomvibz.local'));
+  return {
+    id: user.id,
+    ...(!isGuest && user.email ? { email: user.email } : {}),
+    username: user.username,
+    displayName: user.displayName,
+    bio: user.bio,
+    avatarUrl: user.avatarUrl,
+    country: user.country,
+    language: user.language,
+    status: user.status,
+    role: user.role,
+    isAdult: user.isAdult,
+    onboardingCompleted: user.onboardingCompleted,
+    gender: user.gender,
+    showCountry: user.showCountry,
+    showLanguage: user.showLanguage,
+    allowRandomMatch: user.allowRandomMatch,
+    isPremium: membershipStatus.isActive,
+    premiumBadge: membershipStatus.entitlements.premiumBadge,
+    isPlus: membershipStatus.isPlus,
+    plusTier: membershipStatus.plusTier,
+    plusExpiresAt: membershipStatus.plusExpiresAt,
+    verifiedHuman: true,
+    createdAt: user.createdAt.toISOString(),
+  };
+}
+
 export async function registerAuthRoutes(app: FastifyInstance) {
-  // Public Google OAuth client configuration (never exposes secret)
+  // Public Auth & Turnstile capability metadata (never exposes secrets)
   app.get('/api/auth/config', async () => ({
     success: true,
     data: {
       googleConfigured: isGoogleOAuthConfigured(),
       googleClientId: isGoogleOAuthConfigured() ? config.GOOGLE_CLIENT_ID : null,
+      turnstileRequired:
+        config.NODE_ENV === 'production' || Boolean(config.CLOUDFLARE_TURNSTILE_SECRET_KEY?.trim()),
+      emailOtpEnabled: true,
       minimumAge: 18,
     },
   }));
 
-  // Instant 18+ Guest Session (no mandatory signup or cookies required for Video/Text chat)
+  // Instant 18+ Guest Session verified by Cloudflare Turnstile (zero third-party cookies needed)
   app.post<{ Body: GuestAuthInput }>(
     '/api/auth/guest',
     { schema: { body: GuestAuthSchema } },
     async (request, reply) => {
+      const ipKey = hashIpAddress(request.ip) || 'unknown';
+      const rate = await consumeRateLimit({
+        redis: app.redis,
+        key: `auth:guest:${ipKey}`,
+        max: 15,
+        windowSeconds: 60,
+      });
+      if (!rate.allowed) {
+        return reply.status(429).send({
+          success: false,
+          error: {
+            code: 'RATE_LIMIT_EXCEEDED',
+            message: `Too many verification attempts. Try again in ${rate.retryAfterSeconds}s.`,
+          },
+        });
+      }
+
+      const turnstile = await verifyTurnstileToken({
+        token: request.body.turnstileToken,
+        remoteIp: request.ip,
+      });
+      if (!turnstile.success) {
+        return reply.status(turnstile.code === 'TURNSTILE_NOT_CONFIGURED' ? 503 : 403).send({
+          success: false,
+          error: {
+            code: turnstile.code || 'TURNSTILE_FAILED',
+            message: turnstile.message || 'Human verification failed.',
+          },
+        });
+      }
+
       const { language, country, displayName } = request.body;
+      const safeDisplayName = displayName ? sanitizeDisplayName(displayName) : undefined;
 
       // Verify Bearer header first, then fall back to cookies only when present
       const existingToken = extractAccessToken(request);
@@ -67,7 +170,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
                 termsAcceptedAt: found.termsAcceptedAt ?? new Date(),
                 language,
                 country: country ?? found.country,
-                displayName: displayName ?? found.displayName,
+                displayName: safeDisplayName ?? found.displayName,
                 status: UserStatus.ONLINE,
                 lastActiveAt: new Date(),
               },
@@ -84,7 +187,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           data: {
             email: `guest_${guestCode}@guest.randomvibz.local`,
             username: `guest_${guestCode}`,
-            displayName: displayName ?? 'Stranger',
+            displayName: safeDisplayName ?? 'Stranger',
             isAdult: true,
             onboardingCompleted: true,
             termsAcceptedAt: new Date(),
@@ -103,31 +206,267 @@ export async function registerAuthRoutes(app: FastifyInstance) {
       return {
         success: true,
         data: {
-          user: {
-            id: user.id,
-            username: user.username,
-            displayName: user.displayName,
-            bio: user.bio,
-            avatarUrl: user.avatarUrl,
-            country: user.country,
-            language: user.language,
-            status: user.status,
-            role: user.role,
-            isAdult: user.isAdult,
-            onboardingCompleted: user.onboardingCompleted,
-            gender: user.gender,
-            showCountry: user.showCountry,
-            showLanguage: user.showLanguage,
-            allowRandomMatch: user.allowRandomMatch,
-            isPremium: membershipStatus.isActive,
-            premiumBadge: membershipStatus.entitlements.premiumBadge,
-            createdAt: user.createdAt.toISOString(),
-          },
+          user: serializeAuthUser(user, membershipStatus),
           wsToken,
           tokens: {
             accessToken: tokens.accessToken,
             refreshToken: tokens.refreshToken,
             expiresIn: '24h',
+          },
+        },
+      };
+    }
+  );
+
+  // Step 1 of Mail ID Login / Plus Account Upgrade: Request 6-digit OTP after Turnstile
+  app.post<{ Body: RequestEmailOtpInput }>(
+    '/api/auth/email/request-otp',
+    { schema: { body: RequestEmailOtpSchema } },
+    async (request, reply) => {
+      const email = request.body.email.trim().toLowerCase();
+      const ipKey = hashIpAddress(request.ip) || 'unknown';
+
+      const [ipRate, emailRate] = await Promise.all([
+        consumeRateLimit({ redis: app.redis, key: `otp_req_ip:${ipKey}`, max: 12, windowSeconds: 900 }),
+        consumeRateLimit({ redis: app.redis, key: `otp_req_mail:${email}`, max: 5, windowSeconds: 900 }),
+      ]);
+      if (!ipRate.allowed || !emailRate.allowed) {
+        return reply.status(429).send({
+          success: false,
+          error: {
+            code: 'OTP_RATE_LIMITED',
+            message: 'Too many OTP requests. Please wait a few minutes and try again.',
+          },
+        });
+      }
+
+      const turnstile = await verifyTurnstileToken({
+        token: request.body.turnstileToken,
+        remoteIp: request.ip,
+      });
+      if (!turnstile.success) {
+        return reply.status(turnstile.code === 'TURNSTILE_NOT_CONFIGURED' ? 503 : 403).send({
+          success: false,
+          error: {
+            code: turnstile.code || 'TURNSTILE_FAILED',
+            message: turnstile.message || 'Please complete Cloudflare human verification first.',
+          },
+        });
+      }
+
+      const code = String(crypto.randomInt(100000, 1000000));
+      const codeHash = hashOtpCode(email, code);
+      const expiresAt = new Date(Date.now() + OTP_TTL_MINUTES * 60 * 1000);
+
+      await app.prisma.$transaction([
+        app.prisma.emailOtp.updateMany({
+          where: { email, consumedAt: null },
+          data: { consumedAt: new Date() },
+        }),
+        app.prisma.emailOtp.create({
+          data: {
+            email,
+            codeHash,
+            expiresAt,
+            ipHash: ipKey,
+          },
+        }),
+      ]);
+
+      await sendOtpEmail({
+        to: email,
+        code,
+        expiresInMinutes: OTP_TTL_MINUTES,
+      });
+
+      return {
+        success: true,
+        data: {
+          message: `We sent a 6-digit verification code to ${email}.`,
+          expiresInSeconds: OTP_TTL_MINUTES * 60,
+        },
+      };
+    }
+  );
+
+  // Step 2 of Mail ID Login: Verify 6-digit OTP -> restore Plus account OR upgrade guest session seamlessly
+  app.post<{ Body: VerifyEmailOtpInput }>(
+    '/api/auth/email/verify-otp',
+    { schema: { body: VerifyEmailOtpSchema } },
+    async (request, reply) => {
+      const email = request.body.email.trim().toLowerCase();
+      const code = request.body.code.trim();
+      const ipKey = hashIpAddress(request.ip) || 'unknown';
+
+      const attemptRate = await consumeRateLimit({
+        redis: app.redis,
+        key: `otp_verify:${email}:${ipKey}`,
+        max: 10,
+        windowSeconds: 900,
+      });
+      if (!attemptRate.allowed) {
+        return reply.status(429).send({
+          success: false,
+          error: {
+            code: 'OTP_RATE_LIMITED',
+            message: 'Too many verification attempts. Please request a fresh 6-digit code.',
+          },
+        });
+      }
+
+      const otpRecord = await app.prisma.emailOtp.findFirst({
+        where: {
+          email,
+          consumedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      if (!otpRecord) {
+        return reply.status(400).send({
+          success: false,
+          error: {
+            code: 'INVALID_OR_EXPIRED_OTP',
+            message: 'Your 6-digit code is expired or missing. Please request a new code.',
+          },
+        });
+      }
+
+      if (otpRecord.attempts >= OTP_MAX_ATTEMPTS) {
+        await app.prisma.emailOtp.update({
+          where: { id: otpRecord.id },
+          data: { consumedAt: new Date() },
+        });
+        return reply.status(429).send({
+          success: false,
+          error: {
+            code: 'OTP_ATTEMPTS_EXCEEDED',
+            message: 'Maximum OTP attempts exceeded. Please request a new 6-digit code.',
+          },
+        });
+      }
+
+      const expectedBuf = Buffer.from(otpRecord.codeHash, 'utf8');
+      const providedBuf = Buffer.from(hashOtpCode(email, code), 'utf8');
+      const matches =
+        expectedBuf.length === providedBuf.length && crypto.timingSafeEqual(expectedBuf, providedBuf);
+
+      if (!matches) {
+        await app.prisma.emailOtp.update({
+          where: { id: otpRecord.id },
+          data: { attempts: { increment: 1 } },
+        });
+        return reply.status(400).send({
+          success: false,
+          error: {
+            code: 'INVALID_OTP',
+            message: 'Incorrect 6-digit code. Please check your inbox and retry.',
+          },
+        });
+      }
+
+      await app.prisma.emailOtp.update({
+        where: { id: otpRecord.id },
+        data: { consumedAt: new Date() },
+      });
+
+      const safeDisplayName = request.body.displayName
+        ? sanitizeDisplayName(request.body.displayName)
+        : undefined;
+
+      let user = await app.prisma.user.findUnique({ where: { email } });
+
+      if (user) {
+        if (!user.isActive || user.isSuspended) {
+          return reply.status(403).send({
+            success: false,
+            error: { code: 'ACCOUNT_DISABLED', message: 'Account is disabled or suspended' },
+          });
+        }
+        user = await app.prisma.user.update({
+          where: { id: user.id },
+          data: {
+            emailVerifiedAt: user.emailVerifiedAt ?? new Date(),
+            isAdult: true,
+            onboardingCompleted: true,
+            termsAcceptedAt: user.termsAcceptedAt ?? new Date(),
+            displayName: safeDisplayName || user.displayName,
+            country: request.body.country ?? user.country,
+            status: UserStatus.ONLINE,
+            lastActiveAt: new Date(),
+          },
+        });
+      } else {
+        // Seamlessly upgrade verified guest account in-place if Bearer token exists
+        const existingToken = extractAccessToken(request);
+        if (existingToken) {
+          try {
+            const decoded = jwt.verify(existingToken, config.JWT_SECRET) as { sub: string };
+            const guestUser = await app.prisma.user.findUnique({ where: { id: decoded.sub } });
+            if (
+              guestUser &&
+              guestUser.username.startsWith('guest_') &&
+              guestUser.isActive &&
+              !guestUser.isSuspended
+            ) {
+              user = await app.prisma.user.update({
+                where: { id: guestUser.id },
+                data: {
+                  email,
+                  username: generateUsernameFromEmail(email),
+                  emailVerifiedAt: new Date(),
+                  displayName:
+                    safeDisplayName ||
+                    (guestUser.displayName && guestUser.displayName !== 'Stranger'
+                      ? guestUser.displayName
+                      : email.split('@')[0].slice(0, 24)),
+                  isAdult: true,
+                  onboardingCompleted: true,
+                  termsAcceptedAt: guestUser.termsAcceptedAt ?? new Date(),
+                  country: request.body.country ?? guestUser.country,
+                  language: request.body.language || guestUser.language,
+                  status: UserStatus.ONLINE,
+                  lastActiveAt: new Date(),
+                },
+              });
+            }
+          } catch {
+            user = null;
+          }
+        }
+
+        if (!user) {
+          user = await app.prisma.user.create({
+            data: {
+              email,
+              username: generateUsernameFromEmail(email),
+              emailVerifiedAt: new Date(),
+              displayName: safeDisplayName || email.split('@')[0].slice(0, 24),
+              isAdult: true,
+              onboardingCompleted: true,
+              termsAcceptedAt: new Date(),
+              country: request.body.country ?? null,
+              language: request.body.language || 'en',
+              status: UserStatus.ONLINE,
+            },
+          });
+        }
+      }
+
+      const tokens = await issueSessionTokens(user, app.prisma);
+      setAuthCookies(reply, tokens);
+      const membershipStatus = await getMembershipStatusForUser(app.prisma, user.id);
+
+      logger.info({ userId: user.id }, 'Mail ID OTP verification succeeded');
+      return {
+        success: true,
+        data: {
+          user: serializeAuthUser(user, membershipStatus),
+          tokens: {
+            accessToken: tokens.accessToken,
+            refreshToken: tokens.refreshToken,
+            expiresIn: config.JWT_ACCESS_EXPIRY,
           },
         },
       };
@@ -595,8 +934,8 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     }
   });
 
-  // Short-lived WebSocket connection ticket; automatically mints a guest ticket if unauthenticated
-  app.get('/api/auth/ws-token', { preHandler: optionalAuth }, async (request) => {
+  // Short-lived WebSocket connection ticket (requires Turnstile-verified human session in production)
+  app.get('/api/auth/ws-token', { preHandler: optionalAuth }, async (request, reply) => {
     if (request.user) {
       const existing = await app.prisma.user.findUnique({
         where: { id: request.user.sub },
@@ -608,6 +947,16 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           data: { token: generateWsTicket(existing), expiresInSeconds: 60 },
         };
       }
+    }
+
+    if (config.NODE_ENV === 'production' && config.CLOUDFLARE_TURNSTILE_SECRET_KEY?.trim()) {
+      return reply.status(401).send({
+        success: false,
+        error: {
+          code: 'TURNSTILE_REQUIRED',
+          message: 'Please complete human verification before connecting.',
+        },
+      });
     }
 
     const guestCode = crypto.randomBytes(4).toString('hex');
@@ -705,14 +1054,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     return {
       success: true,
       data: {
-        user: user
-          ? {
-              ...user,
-              isPremium: membershipStatus.isActive,
-              premiumBadge: membershipStatus.entitlements.premiumBadge,
-              createdAt: user.createdAt.toISOString(),
-            }
-          : null,
+        user: user ? serializeAuthUser(user, membershipStatus) : null,
       },
     };
   });

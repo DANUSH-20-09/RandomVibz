@@ -31,6 +31,7 @@ import { setStoredAccessToken } from '../utils/api';
 import { SafetyActionModal } from '../components/SafetyActionModal';
 import { TypingIndicator } from '../components/TypingIndicator';
 import { BrandMark } from '../components/BrandLogo';
+import { TurnstileWidget } from '../components/TurnstileWidget';
 import { PageTransition, cn } from '../components/ui';
 import type { ServerMessage } from '@randomvibz/shared';
 
@@ -113,6 +114,8 @@ export function VideoChatPage() {
   const [messageInput, setMessageInput] = useState('');
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [guestAdultChecked, setGuestAdultChecked] = useState(Boolean(user?.isAdult));
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+  const turnstileTokenRef = useRef<string | null>(null);
   const [socketUserId, setSocketUserId] = useState<string | null>(null);
   const socketUserIdRef = useRef<string | null>(null);
 
@@ -264,7 +267,7 @@ export function VideoChatPage() {
     setQueueReason('initial');
     clearNextPending();
 
-    // Best-effort 18+ guest session creation; never block anonymous video chat behind auth
+    // Turnstile + 18+ guest session creation for first-time anonymous queue entry (no cookies needed)
     let preloadedWsToken: string | undefined;
     if (!isAuthenticated || !user?.isAdult) {
       if (!guestAdultChecked && !wantsAutoStart) {
@@ -277,10 +280,23 @@ export function VideoChatPage() {
           confirmAdult: true,
           acceptTerms: true,
           language: languageRef.current || 'en',
+          turnstileToken: turnstileTokenRef.current || undefined,
         });
         preloadedWsToken = guestSession.wsToken;
-      } catch {
-        // Proceed with zero-auth direct WebSocket below
+      } catch (err) {
+        const code = (err as Error & { code?: string })?.code;
+        if (
+          code === 'TURNSTILE_REQUIRED' ||
+          code === 'TURNSTILE_FAILED' ||
+          code === 'TURNSTILE_NOT_CONFIGURED' ||
+          code === 'RATE_LIMIT_EXCEEDED'
+        ) {
+          setIsStartingGuest(false);
+          setTurnstileResetKey((k) => k + 1);
+          setWsError(err instanceof Error ? err.message : 'Please complete the human check first.');
+          return;
+        }
+        // Fallback smoothly if endpoint is transiently waking
       }
       setIsStartingGuest(false);
     }
@@ -312,6 +328,7 @@ export function VideoChatPage() {
             confirmAdult: true,
             acceptTerms: true,
             language: languageRef.current || 'en',
+            turnstileToken: turnstileTokenRef.current || undefined,
           }),
       });
       wsRef.current = ws;
@@ -1075,26 +1092,36 @@ export function VideoChatPage() {
               <p className="text-[11px] font-semibold text-ink pt-0.5">Violators will be banned</p>
             </div>
 
-            {/* Direct-Entry Inline 18+ Gate when opened without passing through / */}
+            {/* Direct-Entry Inline 18+ + Cloudflare Turnstile Gate when unverified */}
             {(!isAuthenticated || !user?.isAdult) && (
-              <div className="pt-2 border-t border-white/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={guestAdultChecked}
-                    onChange={(e) => setGuestAdultChecked(e.target.checked)}
-                    className="rounded border-border-subtle text-accent-500 focus:ring-accent-500"
-                  />
-                  <span>
-                    I confirm I am 18+ and accept the{' '}
-                    <Link to="/terms" className="underline text-accent-600 dark:text-accent-300 font-semibold">
-                      Terms
-                    </Link>
-                  </span>
-                </label>
-                {wsError && (
-                  <span className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">{wsError}</span>
-                )}
+              <div className="pt-2 border-t border-white/80 dark:border-white/10 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={guestAdultChecked}
+                      onChange={(e) => setGuestAdultChecked(e.target.checked)}
+                      className="rounded border-border-subtle text-accent-500 focus:ring-accent-500"
+                    />
+                    <span>
+                      I confirm I am 18+ and accept the{' '}
+                      <Link to="/terms" className="underline text-accent-600 dark:text-accent-300 font-semibold">
+                        Terms
+                      </Link>
+                    </span>
+                  </label>
+                  {wsError && (
+                    <span className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">{wsError}</span>
+                  )}
+                </div>
+                <TurnstileWidget
+                  appearance="interaction-only"
+                  size="compact"
+                  resetKey={turnstileResetKey}
+                  onToken={(tok) => {
+                    turnstileTokenRef.current = tok;
+                  }}
+                />
               </div>
             )}
 

@@ -246,7 +246,9 @@ export function DashboardPage() {
             )}
 
             <p className="text-sm text-ink-secondary">
-              Launch a live one-to-one video call, jump into real-time text chat, or customize how strangers see your name.
+              {isGuestOrAnon
+                ? 'Your anonymous 18+ session is verified by Cloudflare Turnstile — no email required for Video or Text chat.'
+                : 'Launch a live one-to-one video call, jump into real-time text chat, or customize how strangers see your name.'}
             </p>
 
             {isGuestOrAnon && (
@@ -256,7 +258,7 @@ export function DashboardPage() {
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent-50 dark:bg-accent-500/20 border border-accent-200 dark:border-accent-400/30 text-xs font-semibold text-accent-700 dark:text-accent-200 hover:bg-accent-100 dark:hover:bg-accent-500/30 transition-colors"
                 >
                   <Mail className="w-3.5 h-3.5" />
-                  <span>Sign in with Mail ID (Required for Plus Passes)</span>
+                  <span>Add Mail ID (Optional · Only needed to protect &amp; restore Plus passes)</span>
                 </Link>
               </div>
             )}
@@ -349,12 +351,16 @@ export function DashboardPage() {
               Membership
             </GlassBadge>
             <h2 className="font-display text-xl font-bold text-ink">
-              {user?.isPremium ? 'Active Subscription' : 'Upgrade to RandomVibz Plus'}
+              {user?.isPlus || user?.isPremium
+                ? `Active Plus (${user?.plusTier || '1M'})`
+                : 'Upgrade to RandomVibz Plus'}
             </h2>
             <p className="text-xs text-ink-secondary leading-relaxed">
-              {user?.isPremium
-                ? 'Manage pass expiry, payment history, or verified Girls-Only matching filter settings.'
-                : 'Choose flexible 1-hour, 24-hour, 1-week, 1-month, or 1-year passes with UPI (PhonePe/GPay), Cards, or Stripe.'}
+              {user?.isPlus || user?.isPremium
+                ? user?.plusExpiresAt
+                  ? `Active through ${new Date(user.plusExpiresAt).toLocaleString()}. Manage renewal, payment receipts, or Girls-Only filter settings.`
+                  : 'Manage pass expiry, payment history, or verified Girls-Only matching filter settings.'
+                : 'Choose flexible 1-hour, 24-hour, 1-week, 1-month, or 1-year passes with UPI (PhonePe/GPay), Cards, or Stripe. Secured with Mail ID OTP.'}
             </p>
           </div>
           <Link

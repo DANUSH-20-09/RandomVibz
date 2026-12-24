@@ -29,6 +29,17 @@ const envSchema = z.object({
   RAZORPAY_KEY_SECRET: z.string().optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
 
+  // Cloudflare Turnstile (human verification for guest & OTP flows)
+  CLOUDFLARE_TURNSTILE_SECRET_KEY: z.string().optional(),
+
+  // Email delivery (Resend primary, SMTP fallback)
+  RESEND_API_KEY: z.string().optional(),
+  EMAIL_FROM: z.string().default('RandomVibz <noreply@randomvibz.com>'),
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().default(587),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+
   // TURN Server (for WebRTC)
   TURN_URLS: z.string().optional(),
   TURN_USERNAME: z.string().optional(),
@@ -82,6 +93,13 @@ const testConfig = {
   JWT_REFRESH_EXPIRY: '7d',
   GOOGLE_CLIENT_ID: 'test-client-id',
   GOOGLE_CLIENT_SECRET: 'test-client-secret',
+  CLOUDFLARE_TURNSTILE_SECRET_KEY: undefined,
+  RESEND_API_KEY: undefined,
+  EMAIL_FROM: 'RandomVibz <noreply@randomvibz.com>',
+  SMTP_HOST: undefined,
+  SMTP_PORT: 587,
+  SMTP_USER: undefined,
+  SMTP_PASS: undefined,
   STRIPE_SECRET_KEY: undefined,
   STRIPE_WEBHOOK_SECRET: undefined,
   RAZORPAY_KEY_ID: undefined,

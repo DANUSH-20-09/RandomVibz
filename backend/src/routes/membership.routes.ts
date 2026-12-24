@@ -3,7 +3,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { PaymentProvider, MembershipStatus } from '@prisma/client';
 import { config } from '../config.js';
-import { authenticate, requireAdult } from '../middleware/auth.js';
+import { authenticate, requireVerifiedMailAccount } from '../middleware/auth.js';
 import {
   getOrCreateMembershipConfig,
   getMembershipStatusForUser,
@@ -15,6 +15,7 @@ import {
   verifyRazorpaySignature,
   activateMembershipFromVerifiedPayment,
 } from '../services/payment.service.js';
+import { verifyTurnstileToken } from '../services/turnstile.js';
 import { logger } from '../utils/logger.js';
 import { resolveGeoFromRequest } from '../services/geo.service.js';
 
@@ -22,6 +23,7 @@ const CheckoutBodySchema = z.object({
   provider: z.enum(['STRIPE', 'RAZORPAY']).default('STRIPE'),
   durationTier: z.enum(['1H', '24H', '1W', '1M', '1Y']).default('1M'),
   paymentMethod: z.enum(['UPI', 'CARD', 'WALLET']).optional(),
+  turnstileToken: z.string().min(1).optional(),
 });
 
 const VerifyPaymentBodySchema = z.discriminatedUnion('provider', [
@@ -61,14 +63,28 @@ export async function registerMembershipRoutes(app: FastifyInstance) {
     return { success: true, data: status };
   });
 
-  // Create backend-verified payment checkout session (Stripe USD or Razorpay INR)
+  // Create backend-verified payment checkout session (Turnstile + verified Mail ID required)
   app.post<{ Body: z.infer<typeof CheckoutBodySchema> }>(
     '/api/payments/checkout',
     {
-      preHandler: requireAdult,
+      preHandler: requireVerifiedMailAccount,
       schema: { body: CheckoutBodySchema },
     },
-    async (request) => {
+    async (request, reply) => {
+      const turnstile = await verifyTurnstileToken({
+        token: request.body.turnstileToken,
+        remoteIp: request.ip,
+      });
+      if (!turnstile.success) {
+        return reply.status(turnstile.code === 'TURNSTILE_NOT_CONFIGURED' ? 503 : 403).send({
+          success: false,
+          error: {
+            code: turnstile.code || 'TURNSTILE_FAILED',
+            message: turnstile.message || 'Human verification failed.',
+          },
+        });
+      }
+
       const userId = request.user!.sub;
       const geo = await resolveGeoFromRequest(request);
       const checkout = await createCheckoutForUser(
@@ -111,7 +127,7 @@ export async function registerMembershipRoutes(app: FastifyInstance) {
   app.post<{ Body: z.infer<typeof VerifyPaymentBodySchema> }>(
     '/api/payments/verify',
     {
-      preHandler: requireAdult,
+      preHandler: requireVerifiedMailAccount,
       schema: { body: VerifyPaymentBodySchema },
     },
     verifyHandler
@@ -120,14 +136,14 @@ export async function registerMembershipRoutes(app: FastifyInstance) {
   app.post<{ Body: z.infer<typeof VerifyPaymentBodySchema> }>(
     '/api/membership/verify',
     {
-      preHandler: requireAdult,
+      preHandler: requireVerifiedMailAccount,
       schema: { body: VerifyPaymentBodySchema },
     },
     verifyHandler
   );
 
-  // Payment history for authenticated user
-  app.get('/api/payments/history', { preHandler: authenticate }, async (request) => {
+  // Payment history for verified Mail ID account
+  app.get('/api/payments/history', { preHandler: requireVerifiedMailAccount }, async (request) => {
     const transactions = await app.prisma.paymentTransaction.findMany({
       where: { userId: request.user!.sub },
       orderBy: { createdAt: 'desc' },
@@ -138,7 +154,7 @@ export async function registerMembershipRoutes(app: FastifyInstance) {
   });
 
   // Cancel auto-renewal (retains access through currentPeriodEnd)
-  app.post('/api/membership/cancel', { preHandler: requireAdult }, async (request, reply) => {
+  app.post('/api/membership/cancel', { preHandler: requireVerifiedMailAccount }, async (request, reply) => {
     const userId = request.user!.sub;
     const membership = await app.prisma.membership.findUnique({ where: { userId } });
 
@@ -161,7 +177,7 @@ export async function registerMembershipRoutes(app: FastifyInstance) {
   });
 
   // Resume/renew if canceled before expiration
-  app.post('/api/membership/renew', { preHandler: requireAdult }, async (request, reply) => {
+  app.post('/api/membership/renew', { preHandler: requireVerifiedMailAccount }, async (request, reply) => {
     const userId = request.user!.sub;
     const membership = await app.prisma.membership.findUnique({ where: { userId } });
 
@@ -264,7 +280,11 @@ export async function registerMembershipRoutes(app: FastifyInstance) {
           where: { providerSessionId: paymentEntity.order_id },
         });
         if (tx) {
-          const txMeta = (tx.metadata ?? {}) as { durationMs?: number; durationLabel?: string };
+          const txMeta = (tx.metadata ?? {}) as {
+            durationTier?: string;
+            durationMs?: number;
+            durationLabel?: string;
+          };
           await activateMembershipFromVerifiedPayment(app.prisma, {
             userId: tx.userId,
             provider: PaymentProvider.RAZORPAY,
@@ -272,6 +292,7 @@ export async function registerMembershipRoutes(app: FastifyInstance) {
             providerPaymentId: paymentEntity.id,
             amountCents: paymentEntity.amount ?? tx.amountCents,
             currency: paymentEntity.currency ?? tx.currency,
+            durationTier: txMeta.durationTier,
             durationMs: typeof txMeta.durationMs === 'number' ? txMeta.durationMs : undefined,
             durationLabel: txMeta.durationLabel,
           });

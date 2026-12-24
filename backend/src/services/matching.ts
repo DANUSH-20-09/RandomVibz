@@ -8,6 +8,7 @@ import {
   GenderOption,
 } from '@prisma/client';
 import { MatchPreferences, UserProfile } from '@randomvibz/shared';
+import { isUserTempBanned, sanitizeVibeTag } from './moderation.js';
 import { logger } from '../utils/logger.js';
 
 export interface PublicMatchPartner extends UserProfile {
@@ -31,6 +32,7 @@ interface QueueEntry {
 
 interface VerifiedUserRow {
   id: string;
+  email?: string;
   username: string;
   displayName?: string | null;
   avatarUrl: string | null;
@@ -95,6 +97,7 @@ export class MatchingService {
    */
   private async isGirlsOnlyEligible(user: VerifiedUserRow | null): Promise<boolean> {
     if (!user) return false;
+    if (user.email?.endsWith('@guest.randomvibz.local')) return false;
     if (user.gender !== GenderOption.FEMALE || !user.genderConsentAt) return false;
     if (
       !user.membership ||
@@ -182,8 +185,12 @@ export class MatchingService {
       throw new Error('USER_ALREADY_IN_SESSION');
     }
 
+    if (await isUserTempBanned(this.redis, userId)) {
+      throw new Error('USER_TEMP_BANNED');
+    }
+
     const normalizedInterests = (preferences.interests ?? [])
-      .map((tag) => tag.trim().toLowerCase())
+      .map((tag) => sanitizeVibeTag(tag))
       .filter(Boolean)
       .slice(0, 10);
 

@@ -7,6 +7,7 @@ import type { MembershipDuration } from '@randomvibz/shared';
 import { config, getPrimaryFrontendUrl } from '../config.js';
 import { logger } from '../utils/logger.js';
 import { computeCheckoutPricingForCountry } from './geo.service.js';
+import { sendPaymentReceiptEmail } from '../lib/email.js';
 
 export const DEFAULT_PLAN_SLUG = 'randomvibz-plus';
 
@@ -66,6 +67,11 @@ export async function syncMembershipExpiration(prisma: PrismaClient, userId: str
       },
     });
 
+    await prisma.user.updateMany({
+      where: { id: userId },
+      data: { isPlus: false },
+    });
+
     await prisma.premiumFeatures.upsert({
       where: { userId },
       update: {
@@ -94,15 +100,21 @@ export async function getMembershipStatusForUser(prisma: PrismaClient, userId: s
     prisma.user.findUnique({
       where: { id: userId },
       select: {
+        email: true,
         gender: true,
         genderConsentAt: true,
         isSuspended: true,
         isActive: true,
+        isPlus: true,
+        plusTier: true,
+        plusExpiresAt: true,
       },
     }),
   ]);
 
+  const isGuest = Boolean(user?.email?.endsWith('@guest.randomvibz.local'));
   const isActive =
+    !isGuest &&
     Boolean(membership) &&
     membership!.status === MembershipStatus.ACTIVE &&
     membership!.currentPeriodEnd >= new Date();
@@ -116,6 +128,9 @@ export async function getMembershipStatusForUser(prisma: PrismaClient, userId: s
   return {
     plan,
     isActive,
+    isPlus: isActive,
+    plusTier: isActive ? user?.plusTier ?? null : null,
+    plusExpiresAt: isActive && membership ? membership.currentPeriodEnd.toISOString() : null,
     membership,
     entitlements: {
       premiumBadge: isActive && plan.premiumBadgeEnabled,
@@ -136,6 +151,7 @@ export async function activateMembershipFromVerifiedPayment(
     providerPaymentId?: string;
     amountCents: number;
     currency: string;
+    durationTier?: string;
     durationMs?: number;
     durationLabel?: string;
     externalCustomerId?: string;
@@ -144,8 +160,32 @@ export async function activateMembershipFromVerifiedPayment(
 ) {
   const plan = await getOrCreateMembershipConfig(prisma);
   const now = new Date();
+  let newlyActivated = false;
+  let customerEmail: string | null = null;
 
-  return prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
+    // Idempotency guard: never grant or extend membership twice for the same payment/session ID
+    if (params.providerSessionId || params.providerPaymentId) {
+      const orConds = [
+        ...(params.providerSessionId ? [{ providerSessionId: params.providerSessionId }] : []),
+        ...(params.providerPaymentId ? [{ providerPaymentId: params.providerPaymentId }] : []),
+      ];
+      const existingTx = await tx.paymentTransaction.findFirst({
+        where: {
+          status: PaymentStatus.SUCCEEDED,
+          OR: orConds,
+        },
+      });
+      if (existingTx) {
+        const currentMembership = await tx.membership.findUnique({
+          where: { userId: params.userId },
+        });
+        if (currentMembership) {
+          return currentMembership;
+        }
+      }
+    }
+
     const existingMembership = await tx.membership.findUnique({
       where: { userId: params.userId },
     });
@@ -237,10 +277,18 @@ export async function activateMembershipFromVerifiedPayment(
       });
     }
 
-    const user = await tx.user.findUnique({
+    const user = await tx.user.update({
       where: { id: params.userId },
-      select: { gender: true, genderConsentAt: true },
+      data: {
+        isPlus: true,
+        plusTier: params.durationTier || '1M',
+        plusExpiresAt: nextPeriodEnd,
+      },
+      select: { email: true, gender: true, genderConsentAt: true },
     });
+
+    customerEmail = user.email;
+    newlyActivated = true;
 
     await tx.premiumFeatures.upsert({
       where: { userId: params.userId },
@@ -265,6 +313,28 @@ export async function activateMembershipFromVerifiedPayment(
 
     return membership;
   });
+
+  if (newlyActivated && customerEmail && !String(customerEmail).endsWith('@guest.randomvibz.local')) {
+    const amountDisplay = new Intl.NumberFormat(
+      params.currency.toUpperCase() === 'INR' ? 'en-IN' : 'en-US',
+      {
+        style: 'currency',
+        currency: params.currency.toUpperCase(),
+        maximumFractionDigits: params.currency.toUpperCase() === 'INR' ? 0 : 2,
+      }
+    ).format(params.amountCents / 100);
+
+    void sendPaymentReceiptEmail({
+      to: customerEmail,
+      planName: plan.name,
+      durationLabel: params.durationLabel || `${plan.billingIntervalDays} days`,
+      amountDisplay,
+      paymentId: params.providerPaymentId || params.providerSessionId || result.id,
+      expiresAt: result.currentPeriodEnd,
+    }).catch((err) => logger.warn({ err, userId: params.userId }, 'Failed sending Plus receipt email'));
+  }
+
+  return result;
 }
 
 export async function createCheckoutForUser(
@@ -447,6 +517,7 @@ export async function verifyStripePaymentForUser(
     typeof session.payment_intent === 'string'
       ? session.payment_intent
       : session.payment_intent?.id;
+  const metaDurationTier = session.metadata?.durationTier || undefined;
   const metaDurationMs = session.metadata?.durationMs ? Number(session.metadata.durationMs) : undefined;
   const metaDurationLabel = session.metadata?.durationLabel || undefined;
 
@@ -457,6 +528,7 @@ export async function verifyStripePaymentForUser(
     providerPaymentId: paymentIntentId,
     amountCents: session.amount_total ?? 999,
     currency: (session.currency || 'usd').toUpperCase(),
+    durationTier: metaDurationTier,
     durationMs: metaDurationMs,
     durationLabel: metaDurationLabel,
     externalCustomerId:
@@ -518,7 +590,11 @@ export async function verifyRazorpayPaymentForUser(
     });
   }
 
-  const meta = (pendingTx.metadata ?? {}) as { durationMs?: number; durationLabel?: string };
+  const meta = (pendingTx.metadata ?? {}) as {
+    durationTier?: string;
+    durationMs?: number;
+    durationLabel?: string;
+  };
 
   return activateMembershipFromVerifiedPayment(prisma, {
     userId,
@@ -527,6 +603,7 @@ export async function verifyRazorpayPaymentForUser(
     providerPaymentId: params.paymentId,
     amountCents: pendingTx.amountCents,
     currency: pendingTx.currency,
+    durationTier: meta.durationTier,
     durationMs: typeof meta.durationMs === 'number' ? meta.durationMs : undefined,
     durationLabel: meta.durationLabel,
   });
@@ -568,6 +645,7 @@ export async function handleStripeWebhookEvent(
             : undefined,
         amountCents: session.amount_total ?? 999,
         currency: (session.currency || 'usd').toUpperCase(),
+        durationTier: session.metadata?.durationTier || undefined,
         durationMs: metaDurationMs,
         durationLabel: session.metadata?.durationLabel || undefined,
       });

@@ -4,35 +4,34 @@ import { GlassCard, GlassBadge, PageTransition } from '../components/ui';
 export function PrivacyPage() {
   const sections = [
     {
-      title: '1. Information We Collect',
+      title: '1. Cloudflare Turnstile & Optional Mail ID',
       items: [
-        'Google Account Sign-In profile data (verified email, Google subject ID, display name, and avatar URL).',
-        'Date of birth and 18+ eligibility confirmation recorded during onboarding.',
-        'Optional profile preferences you choose to share: display name, short bio, country, language, and visibility settings.',
-        'Real-time chat session metadata, active queue status, reports, block relationships, and verified subscription transactions.',
+        'Anonymous Video and Text chat only requires 18+ confirmation and Cloudflare Turnstile human verification — no Mail ID or password is required to chat.',
+        'Mail ID (verified via 6-digit one-time passcode) or optional Google Sign-In is only requested if you choose to purchase, manage, or restore RandomVibz Plus passes across devices.',
+        'IP addresses are processed transiently in memory/headers to determine local regional pricing (INR vs. USD), prevent spam with Redis rate limits, and store one-way cryptographic IP hashes on abuse reports.',
       ],
     },
     {
-      title: '2. Audio, Video & Text Handling',
+      title: '2. Audio, Video & Text Handling (Zero Recording)',
       items: [
-        'Live WebRTC audio and video streams are peer-to-peer / TURN-relayed in transit and are NEVER recorded or stored by RandomVibz.',
-        'RandomVibz does not include screen sharing, file sharing, chat file uploads, or browser screenshot tools.',
-        'Text chat messages are transmitted transiently for active sessions and subject to platform abuse & retention controls.',
+        'Live WebRTC audio and video streams are transmitted directly peer-to-peer (or via STUN/TURN relays) and are NEVER recorded, archived, or stored by RandomVibz.',
+        'RandomVibz excludes screen sharing, file sharing, chat file uploads, and screenshot capture controls.',
+        'Random chat messages are routed strictly between active paired participants and isolated per session.',
       ],
     },
     {
-      title: '3. Security & Access Controls',
+      title: '3. Payments, Tokens & Third-Party Processors',
       items: [
-        'Sessions use signed HttpOnly authentication cookies over HTTPS/WSS in production.',
-        'Payment card details are processed directly by verified third-party gateways (Stripe and optional Razorpay) and never touch RandomVibz database storage.',
-        'Private user emails and account identifiers are never exposed to random chat partners.',
+        'Authenticated sessions use signed Bearer JWT tokens and/or secure HTTPS cookies designed to work seamlessly on iOS Safari, Android Chrome, and desktop browsers.',
+        'Card and UPI details are processed directly by PCI-compliant payment gateways (Razorpay and Stripe) and never touch RandomVibz servers.',
+        'Personal email addresses and identifiers are never exposed to random strangers during matching or calls.',
       ],
     },
     {
-      title: '4. Your Data Rights',
+      title: '4. Your Data Rights & Grievance Contact',
       items: [
-        'You can update your profile privacy controls (hide country or language, toggle random matching) anytime inside Settings.',
-        'You can export your account summary JSON or permanently delete/anonymize your account from Settings.',
+        'You can update your display name, hide country/language visibility, export your summary JSON, or permanently delete/anonymize your account anytime in Settings.',
+        'For privacy requests or data grievances, email support@randomvibz.com.',
       ],
     },
   ];
@@ -40,10 +39,10 @@ export function PrivacyPage() {
   return (
     <PageTransition className="max-w-4xl mx-auto space-y-8">
       <div className="text-center space-y-3">
-        <GlassBadge tone="cream">Last updated: December 17, 2026</GlassBadge>
+        <GlassBadge tone="cream">Last updated: December 24, 2026</GlassBadge>
         <h1 className="font-display text-4xl font-bold text-ink">Privacy Policy</h1>
         <p className="text-ink-secondary max-w-2xl mx-auto">
-          How RandomVibz collects, safeguards, and limits personal information on randomvibz.com.
+          How RandomVibz protects anonymous guests, handles Turnstile &amp; optional Mail ID OTP, and safeguards data on randomvibz.com.
         </p>
       </div>
 
@@ -62,11 +61,16 @@ export function PrivacyPage() {
 
       <GlassCard variant="cream" padding="md" className="flex flex-wrap items-center justify-between gap-4">
         <p className="text-sm text-ink">
-          Manage your profile visibility or delete your account anytime inside Settings.
+          Manage privacy toggles or contact <a href="mailto:support@randomvibz.com" className="font-semibold underline text-accent-700 dark:text-accent-300">support@randomvibz.com</a>.
         </p>
-        <Link to="/settings" className="btn-secondary px-5 py-2.5 text-sm">
-          Manage Privacy &amp; Account
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link to="/refund-policy" className="btn-secondary px-4 py-2 text-sm">
+            Refund Policy
+          </Link>
+          <Link to="/settings" className="btn-secondary px-4 py-2 text-sm">
+            Manage Privacy &amp; Account
+          </Link>
+        </div>
       </GlassCard>
     </PageTransition>
   );

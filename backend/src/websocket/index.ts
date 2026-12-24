@@ -15,8 +15,9 @@ import { SessionStatus, SignalType, UserRole } from '@prisma/client';
 import { config, isOriginAllowed } from '../config.js';
 import { MatchingService } from '../services/matching.js';
 import { PubSubService, PUBSUB_CHANNELS } from '../services/pubsub.js';
-import { evaluateReportThreshold, sanitizeChatText } from '../services/moderation.js';
+import { evaluateReportThreshold, hashIpAddress, sanitizeChatText } from '../services/moderation.js';
 import { generateAccessToken } from '../services/auth-tokens.js';
+import { consumeRateLimit } from '../utils/rate-limiter.js';
 import { logger } from '../utils/logger.js';
 
 interface AuthenticatedWebSocket extends WebSocket {
@@ -25,6 +26,7 @@ interface AuthenticatedWebSocket extends WebSocket {
   activeSessionId?: string;
   activeMode?: 'text' | 'video';
   presenceId?: string;
+  clientIpHash?: string;
   isTransitioning?: boolean;
   matchRetryTimer?: ReturnType<typeof setInterval>;
   messageTimestamps?: number[];
@@ -431,6 +433,11 @@ export function setupWebSocket(app: FastifyInstance) {
 
         let guestToken: string | undefined;
         if (!user || !decoded) {
+          if (config.NODE_ENV === 'production' && config.CLOUDFLARE_TURNSTILE_SECRET_KEY?.trim()) {
+            connection.close(4001, 'Human verification required');
+            return;
+          }
+
           const anonCode = crypto.randomBytes(4).toString('hex');
           const safeLang =
             queryData?.lang && /^[a-zA-Z]{2,5}$/.test(queryData.lang) ? queryData.lang : 'en';
@@ -483,6 +490,7 @@ export function setupWebSocket(app: FastifyInstance) {
 
         connection.userId = user.id;
         connection.user = { ...decoded, role: user.role };
+        connection.clientIpHash = hashIpAddress(request.ip) ?? undefined;
         activeConnections.set(user.id, connection);
 
         await fastify.prisma.user.update({
@@ -664,6 +672,21 @@ async function handleJoinQueue(
 ) {
   const userId = ws.userId!;
 
+  const queueRate = await consumeRateLimit({
+    redis: fastify.redis,
+    key: `ws_queue:${userId}`,
+    max: 30,
+    windowSeconds: 60,
+  });
+  if (!queueRate.allowed) {
+    send(ws, {
+      type: 'ERROR',
+      code: 'RATE_LIMITED',
+      message: 'Please wait a moment before joining the matchmaking queue again.',
+    });
+    return;
+  }
+
   try {
     // End stale active session on reconnect/requeue attempt cleanly if needed
     const existingSession = await fastify.redis.get(`user:active:${userId}`);
@@ -688,6 +711,12 @@ async function handleJoinQueue(
     const code = err instanceof Error ? err.message : 'QUEUE_ERROR';
     if (code === 'USER_ALREADY_IN_SESSION') {
       send(ws, { type: 'ERROR', code: 'ALREADY_IN_SESSION', message: 'You are already in an active session' });
+    } else if (code === 'USER_TEMP_BANNED') {
+      send(ws, {
+        type: 'ERROR',
+        code: 'USER_TEMP_BANNED',
+        message: 'Your session is temporarily restricted due to safety reports.',
+      });
     } else if (code === 'GIRLS_ONLY_NOT_ELIGIBLE') {
       send(ws, {
         type: 'ERROR',
@@ -1147,6 +1176,21 @@ async function handleReportUser(
   pubsub: PubSubService
 ) {
   const userId = ws.userId!;
+  const reportRate = await consumeRateLimit({
+    redis: fastify.redis,
+    key: `ws_report:${userId}`,
+    max: 10,
+    windowSeconds: 3600,
+  });
+  if (!reportRate.allowed) {
+    send(ws, {
+      type: 'ERROR',
+      code: 'RATE_LIMITED',
+      message: 'Report limit reached. Please try again later.',
+    });
+    return;
+  }
+
   if (message.targetId === userId) {
     send(ws, { type: 'ERROR', code: 'SELF_REPORT', message: 'Cannot report yourself' });
     return;
@@ -1158,10 +1202,11 @@ async function handleReportUser(
       reportedId: message.targetId,
       reason: message.reason as ReportReason,
       description: message.description,
+      ipHash: ws.clientIpHash ?? null,
     },
   });
 
-  const modResult = await evaluateReportThreshold(fastify.prisma, message.targetId);
+  const modResult = await evaluateReportThreshold(fastify.prisma, message.targetId, fastify.redis);
   if (modResult.autoSuspended) {
     const endedSessionId = await matchingService.blockUser(userId, message.targetId);
     if (endedSessionId) {

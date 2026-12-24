@@ -131,6 +131,10 @@ model User {
   suspendedAt         DateTime?
   suspendedReason     String?
   role                UserRole     @default(USER)
+  isPlus              Boolean      @default(false) @map("is_plus")
+  plusTier            String?      @map("plus_tier") @db.VarChar(16)
+  plusExpiresAt       DateTime?    @map("plus_expires_at")
+  emailVerifiedAt     DateTime?    @map("email_verified_at")
   lastActiveAt        DateTime     @default(now())
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
@@ -241,6 +245,7 @@ model Report {
   reportedId  String
   reason      ReportReason
   description String?      @db.Text
+  ipHash      String?      @map("ip_hash") @db.VarChar(64)
   status      ReportStatus @default(PENDING)
   createdAt   DateTime     @default(now())
   resolvedAt  DateTime?
@@ -266,6 +271,21 @@ model Device {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+model EmailOtp {
+  id         String    @id @default(cuid())
+  email      String
+  codeHash   String    @map("code_hash") @db.VarChar(64)
+  attempts   Int       @default(0)
+  expiresAt  DateTime  @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+  ipHash     String?   @map("ip_hash") @db.VarChar(64)
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([email, createdAt])
+  @@index([expiresAt])
+  @@map("email_otps")
 }
 
 model RefreshToken {

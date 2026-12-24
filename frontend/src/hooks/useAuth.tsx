@@ -8,6 +8,8 @@ import {
   GuestAuthInput,
   EmailLoginInput,
   EmailRegisterInput,
+  RequestEmailOtpInput,
+  VerifyEmailOtpInput,
 } from '@randomvibz/shared';
 import { getSavedDisplayName } from '../utils/displayName';
 import {
@@ -26,6 +28,8 @@ interface AuthContextType {
   googleLogin: (credential: string) => Promise<UserProfile>;
   emailLogin: (data: EmailLoginInput) => Promise<UserProfile>;
   emailRegister: (data: EmailRegisterInput) => Promise<UserProfile>;
+  requestEmailOtp: (data: RequestEmailOtpInput) => Promise<{ message: string; expiresInSeconds: number }>;
+  verifyEmailOtp: (data: VerifyEmailOtpInput) => Promise<UserProfile>;
   startGuestSession: (data: GuestAuthInput) => Promise<{ user: UserProfile; wsToken?: string }>;
   completeOnboarding: (data: OnboardingInput) => Promise<UserProfile>;
   logout: () => Promise<void>;
@@ -147,6 +151,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
   });
 
+  const requestOtpMutation = useMutation({
+    mutationFn: (payload: RequestEmailOtpInput) =>
+      fetchApi<ApiResponse<{ message: string; expiresInSeconds: number }>>('/auth/email/request-otp', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+  });
+
+  const verifyOtpMutation = useMutation({
+    mutationFn: (payload: VerifyEmailOtpInput) =>
+      fetchApi<ApiResponse<{ user: UserProfile } & AuthTokenPayload>>('/auth/email/verify-otp', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (res) => {
+      if (res.data?.tokens) {
+        setStoredTokens(res.data.tokens);
+      }
+      if (res.data?.user) {
+        queryClient.setQueryData(['auth', 'me'], res.data.user);
+      }
+    },
+  });
+
   const guestSessionMutation = useMutation({
     mutationFn: (payload: GuestAuthInput) => {
       const savedName = payload.displayName ?? getSavedDisplayName();
@@ -254,6 +282,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [emailRegisterMutation]
   );
 
+  const requestEmailOtp = useCallback(
+    async (data: RequestEmailOtpInput) => {
+      const res = await requestOtpMutation.mutateAsync(data);
+      return res.data!;
+    },
+    [requestOtpMutation]
+  );
+
+  const verifyEmailOtp = useCallback(
+    async (data: VerifyEmailOtpInput) => {
+      const savedName = data.displayName ?? getSavedDisplayName();
+      const res = await verifyOtpMutation.mutateAsync(
+        savedName ? { ...data, displayName: savedName } : data
+      );
+      return res.data!.user;
+    },
+    [verifyOtpMutation]
+  );
+
   const startGuestSession = useCallback(
     async (data: GuestAuthInput) => {
       const res = await guestSessionMutation.mutateAsync(data);
@@ -299,6 +346,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         googleLogin,
         emailLogin,
         emailRegister,
+        requestEmailOtp,
+        verifyEmailOtp,
         startGuestSession,
         completeOnboarding,
         logout,

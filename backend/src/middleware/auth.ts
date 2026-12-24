@@ -11,6 +11,8 @@ declare module 'fastify' {
     userContext?: {
       isAdult: boolean;
       onboardingCompleted: boolean;
+      email?: string;
+      isMailVerified?: boolean;
     };
   }
 }
@@ -46,6 +48,10 @@ export async function authenticate(
       where: { id: decoded.sub },
       select: {
         id: true,
+        email: true,
+        googleId: true,
+        passwordHash: true,
+        emailVerifiedAt: true,
         isActive: true,
         isSuspended: true,
         role: true,
@@ -62,9 +68,13 @@ export async function authenticate(
     }
 
     request.user = { ...decoded, role: user.role };
+    const isGuest = Boolean(user.email?.endsWith('@guest.randomvibz.local'));
     request.userContext = {
       isAdult: user.isAdult,
       onboardingCompleted: user.onboardingCompleted,
+      email: user.email,
+      isMailVerified:
+        !isGuest && Boolean(user.emailVerifiedAt || user.googleId || user.passwordHash),
     };
   } catch (err) {
     if (err instanceof jwt.TokenExpiredError) {
@@ -96,6 +106,24 @@ export async function requireAdult(
       error: {
         code: 'ONBOARDING_REQUIRED',
         message: '18+ age verification and onboarding must be completed before accessing chat',
+      },
+    });
+  }
+}
+
+export async function requireVerifiedMailAccount(
+  request: FastifyRequest,
+  reply: FastifyReply
+) {
+  await requireAdult(request, reply);
+  if (reply.sent) return;
+
+  if (!request.userContext?.isMailVerified) {
+    return reply.status(401).send({
+      success: false,
+      error: {
+        code: 'EMAIL_LOGIN_REQUIRED',
+        message: 'Mail ID verification is required to purchase, manage, or restore RandomVibz Plus.',
       },
     });
   }

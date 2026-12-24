@@ -4,6 +4,7 @@ import { UpdateProfileSchema, type UpdateProfileInput } from '@randomvibz/shared
 import { authenticate, optionalAuth, requireAdult } from '../middleware/auth.js';
 import { clearAuthCookies } from '../services/auth-tokens.js';
 import { getMembershipStatusForUser } from '../services/payment.service.js';
+import { sanitizeChatText, sanitizeDisplayName } from '../services/moderation.js';
 
 export async function registerUserRoutes(app: FastifyInstance) {
   // Update authenticated user's profile and privacy settings
@@ -30,6 +31,13 @@ export async function registerUserRoutes(app: FastifyInstance) {
       }
 
       const updatePayload: Record<string, unknown> = { ...data };
+      if (typeof data.displayName === 'string') {
+        const cleanName = sanitizeDisplayName(data.displayName);
+        updatePayload.displayName = cleanName.length >= 2 ? cleanName : null;
+      }
+      if (typeof data.bio === 'string') {
+        updatePayload.bio = sanitizeChatText(data.bio);
+      }
       if (data.gender && data.gender !== 'UNSPECIFIED') {
         updatePayload.genderConsentAt = new Date();
       } else if (data.gender === 'UNSPECIFIED') {
@@ -69,6 +77,9 @@ export async function registerUserRoutes(app: FastifyInstance) {
             ...updated,
             isPremium: membershipStatus.isActive,
             premiumBadge: membershipStatus.entitlements.premiumBadge,
+            isPlus: membershipStatus.isPlus,
+            plusTier: membershipStatus.plusTier,
+            plusExpiresAt: membershipStatus.plusExpiresAt,
             createdAt: updated.createdAt.toISOString(),
           },
         },

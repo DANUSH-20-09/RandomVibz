@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Shield, Flag, Ban, FastForward, UserCheck, Lock, EyeOff } from 'lucide-react';
+import { Shield, Flag, Ban, FastForward, UserCheck, Lock, EyeOff, Mail } from 'lucide-react';
 import { GlassCard, GlassBadge, PageTransition } from '../components/ui';
 
 const SAFETY_PILLARS = [
@@ -23,9 +23,9 @@ const SAFETY_PILLARS = [
   },
   {
     icon: UserCheck,
-    title: 'Mandatory 18+ Verification',
+    title: 'Mandatory 18+ & Turnstile Verification',
     description:
-      'Every Google account completes an 18+ date-of-birth and Terms verification check before matching unlocks.',
+      'Every visitor confirms 18+ eligibility and completes Cloudflare Turnstile human verification before entering queues; Plus members additionally verify a Mail ID via 6-digit OTP.',
   },
   {
     icon: Lock,
@@ -75,15 +75,22 @@ export function SafetyPage() {
         <div className="space-y-2">
           <div className="inline-flex items-center gap-2 text-sm font-semibold text-ink">
             <Shield className="w-4 h-4 text-accent-600" />
-            <span>See the full rules or report an issue</span>
+            <span>Community Guidelines, Safety &amp; Grievance Support</span>
           </div>
           <p className="text-sm text-ink-secondary max-w-xl">
-            Manage blocked accounts inside Settings or use in-session Report &amp; Block controls during any chat.
+            Manage blocked accounts inside Settings, use in-session Report &amp; Block controls, or email{' '}
+            <a href="mailto:support@randomvibz.com" className="font-semibold text-accent-700 dark:text-accent-300 underline inline-flex items-center gap-1">
+              <Mail className="w-3.5 h-3.5" /> support@randomvibz.com
+            </a>
+            {' '}for safety or moderation appeals.
           </p>
         </div>
         <div className="flex flex-wrap gap-3 shrink-0">
           <Link to="/guidelines" className="btn-secondary px-5 py-2.5 text-sm">
             Community Guidelines
+          </Link>
+          <Link to="/refund-policy" className="btn-secondary px-5 py-2.5 text-sm">
+            Refund Policy
           </Link>
           <Link to="/settings" className="btn-primary px-5 py-2.5 text-sm">
             Account Settings

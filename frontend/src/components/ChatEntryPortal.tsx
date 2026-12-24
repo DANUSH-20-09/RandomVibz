@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { GlassCard } from './ui';
+import { TurnstileWidget } from './TurnstileWidget';
 
 const QUICK_LANGUAGES = [
   { code: 'en', label: 'English' },
@@ -91,6 +92,8 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
   const [inputFocused, setInputFocused] = useState(false);
   const [language, setLanguage] = useState(user?.language || 'en');
   const [adultConfirmed, setAdultConfirmed] = useState(Boolean(user?.isAdult));
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [launchingMode, setLaunchingMode] = useState<'text' | 'video' | null>(null);
   const [error, setError] = useState('');
   const [typedText, setTypedText] = useState(TYPING_PROMPTS[0]);
@@ -156,13 +159,28 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
     setLaunchingMode(mode);
     try {
       if (!isAuthenticated || !user?.isAdult) {
-        await startGuestSession({
-          confirmAdult: true,
-          acceptTerms: true,
-          language: language || 'en',
-        }).catch(() => {
-          // Allow direct chat room entry even if backend is waking from cold sleep
-        });
+        try {
+          await startGuestSession({
+            confirmAdult: true,
+            acceptTerms: true,
+            language: language || 'en',
+            turnstileToken: turnstileToken || undefined,
+          });
+        } catch (err) {
+          const code = (err as Error & { code?: string })?.code;
+          if (
+            code === 'TURNSTILE_REQUIRED' ||
+            code === 'TURNSTILE_FAILED' ||
+            code === 'TURNSTILE_NOT_CONFIGURED' ||
+            code === 'RATE_LIMIT_EXCEEDED'
+          ) {
+            setError(err instanceof Error ? err.message : 'Please complete the human check first.');
+            setTurnstileResetKey((k) => k + 1);
+            setLaunchingMode(null);
+            return;
+          }
+          // Allow chat room entry if backend is transiently waking from sleep
+        }
       }
 
       const params = new URLSearchParams({ autostart: '1' });
@@ -322,8 +340,18 @@ export function ChatEntryPortal({ compact = false }: ChatEntryPortalProps) {
           </div>
         </div>
 
+        {(!isAuthenticated || !user?.isAdult) && (
+          <TurnstileWidget
+            appearance="interaction-only"
+            size="flexible"
+            resetKey={turnstileResetKey}
+            onToken={setTurnstileToken}
+            className="pt-1"
+          />
+        )}
+
         {error && (
-          <p role="alert" className="text-xs font-medium text-red-700 text-center">
+          <p role="alert" className="text-xs font-medium text-red-700 dark:text-rose-400 text-center">
             {error}
           </p>
         )}

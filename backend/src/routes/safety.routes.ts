@@ -9,7 +9,8 @@ import {
   type ContactSubmissionInput,
 } from '@randomvibz/shared';
 import { authenticate, optionalAuth } from '../middleware/auth.js';
-import { evaluateReportThreshold } from '../services/moderation.js';
+import { evaluateReportThreshold, hashIpAddress } from '../services/moderation.js';
+import { consumeRateLimit } from '../utils/rate-limiter.js';
 
 export async function registerSafetyRoutes(app: FastifyInstance) {
   // Report user
@@ -23,6 +24,22 @@ export async function registerSafetyRoutes(app: FastifyInstance) {
       const reporterId = request.user!.sub;
       const { targetId, reason, description } = request.body;
 
+      const rate = await consumeRateLimit({
+        redis: app.redis,
+        key: `report:${reporterId}`,
+        max: 10,
+        windowSeconds: 3600,
+      });
+      if (!rate.allowed) {
+        return reply.status(429).send({
+          success: false,
+          error: {
+            code: 'RATE_LIMITED',
+            message: 'Too many reports submitted recently. Please try again later.',
+          },
+        });
+      }
+
       if (reporterId === targetId) {
         return reply.status(400).send({
           success: false,
@@ -31,10 +48,16 @@ export async function registerSafetyRoutes(app: FastifyInstance) {
       }
 
       const report = await app.prisma.report.create({
-        data: { reporterId, reportedId: targetId, reason, description },
+        data: {
+          reporterId,
+          reportedId: targetId,
+          reason,
+          description,
+          ipHash: hashIpAddress(request.ip),
+        },
       });
 
-      const modResult = await evaluateReportThreshold(app.prisma, targetId);
+      const modResult = await evaluateReportThreshold(app.prisma, targetId, app.redis);
 
       await app.prisma.systemLog.create({
         data: {

@@ -4,42 +4,43 @@ import { GlassCard, GlassBadge, PageTransition } from '../components/ui';
 export function TermsPage() {
   const sections = [
     {
-      title: '1. Eligibility (18+ Only)',
-      body: 'RandomVibz is strictly intended for adults aged 18 years or older. All users sign in via Google Authentication and must verify their date of birth during onboarding before accessing video calling, text chat, or membership upgrades.',
+      title: '1. Eligibility (18+ Adults Only)',
+      body: 'RandomVibz is strictly limited to adults aged 18 years or older. Entering anonymous Video or Text chat requires explicit 18+ confirmation, acceptance of these Terms, and Cloudflare Turnstile human verification. Purchasing or restoring RandomVibz Plus requires Mail ID OTP or Google verification.',
     },
     {
-      title: '2. Communication Rules',
-      body: 'You agree not to engage in harassment, hate speech, nudity, sexual misconduct, violence, threats, spamming, automated bots, or impersonation. RandomVibz excludes screen sharing, file sharing, and conversation recording tools across the platform.',
+      title: '2. Acceptable Use & Prohibited Conduct',
+      body: 'You agree not to engage in harassment, hate speech, non-consensual content, nudity, sexual misconduct, underage activity, threats, spamming, automated bots, or impersonation. Screen sharing, file sharing, and platform recording are excluded across RandomVibz.',
     },
     {
-      title: '3. Memberships & Payments',
-      body: 'RandomVibz offers one optional membership plan processed via secure payment gateways (Stripe for global cards/wallets in USD and optional Razorpay for INR). Membership unlocks server-verified upon gateway webhook/payment confirmation and may be cancelled anytime prior to renewal.',
+      title: '3. RandomVibz Plus Passes & Billing',
+      body: 'RandomVibz Plus offers time-based digital passes (1 Hour, 24 Hours, 1 Week, 1 Month, 1 Year) priced regionally via Razorpay (INR/UPI/Cards) and Stripe (USD/International Cards & Wallets). Plus benefits activate strictly after server-side signature/webhook verification. See our Refund Policy for refund terms.',
     },
     {
-      title: '4. Moderation & Account Suspension',
-      body: 'We reserve the right to restrict, suspend, or permanently terminate accounts that violate these Terms or Community Guidelines. Users can block or report abusive partners immediately during any session.',
+      title: '4. Moderation, Blocks & Bans',
+      body: 'We reserve the right to temporarily restrict or permanently suspend accounts and sessions that violate these Terms or accumulate multiple safety reports. Blocking a partner immediately disconnects the call and prevents future matching.',
     },
     {
-      title: '5. Limitation of Liability',
-      body: 'RandomVibz is provided on an "as is" and "as available" basis. While we invest in TURN relays, encryption, and active moderation, we are not responsible for the conduct of third-party users or operating-system captures outside browser control.',
+      title: '5. Contact & Limitation of Liability',
+      body: 'RandomVibz is provided "as is" and "as available." While we apply TURN/STUN transport security, rate limits, and automated safety moderation, we are not responsible for external third-party conduct. Questions or grievances: support@randomvibz.com.',
     },
   ];
 
   return (
     <PageTransition className="max-w-4xl mx-auto space-y-8">
       <div className="text-center space-y-3">
-        <GlassBadge tone="neutral">Effective: December 17, 2026</GlassBadge>
-        <h1 className="font-display text-4xl font-bold text-ink">Terms and Conditions</h1>
+        <GlassBadge tone="neutral">Effective: December 24, 2026</GlassBadge>
+        <h1 className="font-display text-4xl font-bold text-ink">Terms of Service</h1>
         <p className="text-ink-secondary max-w-2xl mx-auto">
-          Please read these Terms carefully before using randomvibz.com.
+          User Agreement and rules governing access to randomvibz.com.
         </p>
       </div>
 
       <GlassCard variant="cream" padding="lg">
         <p className="text-sm text-ink leading-relaxed">
-          By signing into RandomVibz with Google and continuing past onboarding, you confirm that you are at least 18 years old and agree to abide by these Terms of Service, our{' '}
-          <Link to="/privacy" className="text-accent-700 font-medium underline">Privacy Policy</Link>, and our{' '}
-          <Link to="/guidelines" className="text-accent-700 font-medium underline">Community Guidelines</Link>.
+          By using RandomVibz, entering any matching queue, or purchasing RandomVibz Plus, you confirm that you are at least 18 years old and agree to these Terms of Service, our{' '}
+          <Link to="/privacy" className="text-accent-700 dark:text-accent-300 font-medium underline">Privacy Policy</Link>,{' '}
+          <Link to="/refund-policy" className="text-accent-700 dark:text-accent-300 font-medium underline">Refund Policy</Link>, and{' '}
+          <Link to="/safety" className="text-accent-700 dark:text-accent-300 font-medium underline">Safety Guidelines</Link>.
         </p>
       </GlassCard>
 

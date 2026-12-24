@@ -18,10 +18,11 @@ export function hashRefreshToken(token: string): string {
 
 export function generateAccessToken(
   user: TokenUser,
-  expiresIn: jwt.SignOptions['expiresIn'] = config.JWT_ACCESS_EXPIRY as jwt.SignOptions['expiresIn']
+  expiresIn: jwt.SignOptions['expiresIn'] = config.JWT_ACCESS_EXPIRY as jwt.SignOptions['expiresIn'],
+  verifiedHuman = true
 ): string {
   return jwt.sign(
-    { sub: user.id, email: user.email, username: user.username, role: user.role },
+    { sub: user.id, email: user.email, username: user.username, role: user.role, verifiedHuman },
     config.JWT_SECRET,
     { expiresIn }
   );

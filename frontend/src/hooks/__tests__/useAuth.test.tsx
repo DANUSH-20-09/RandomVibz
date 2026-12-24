@@ -199,4 +199,71 @@ describe('useAuth (Google-only + onboarding)', () => {
     expect(result.current.user?.username).toBe('guest_9f2a11c0');
     expect(result.current.user?.isAdult).toBe(true);
   });
+
+  it('requests and verifies a 6-digit Mail ID OTP cleanly', async () => {
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, data: { user: null } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: { message: 'We sent a 6-digit verification code to plus@randomvibz.com.', expiresInSeconds: 600 },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: {
+            user: {
+              id: 'm1',
+              email: 'plus@randomvibz.com',
+              username: 'plus_ab12',
+              displayName: 'Plus User',
+              isAdult: true,
+              onboardingCompleted: true,
+              isPlus: true,
+              plusTier: '1M',
+              language: 'en',
+              country: 'IN',
+              avatarUrl: null,
+              status: 'ONLINE',
+            },
+            tokens: {
+              accessToken: 'mail-access-tok',
+              refreshToken: 'mail-refresh-tok',
+            },
+          },
+        }),
+      });
+
+    const { result } = renderHook(() => useAuth(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      const otpRes = await result.current.requestEmailOtp({
+        email: 'plus@randomvibz.com',
+        turnstileToken: 'dev-turnstile-token',
+      });
+      expect(otpRes.expiresInSeconds).toBe(600);
+    });
+
+    await act(async () => {
+      const verified = await result.current.verifyEmailOtp({
+        email: 'plus@randomvibz.com',
+        code: '123456',
+        confirmAdult: true,
+        country: 'IN',
+        language: 'en',
+      });
+      expect(verified.email).toBe('plus@randomvibz.com');
+      expect(verified.isPlus).toBe(true);
+    });
+
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+    expect(result.current.user?.plusTier).toBe('1M');
+  });
 });

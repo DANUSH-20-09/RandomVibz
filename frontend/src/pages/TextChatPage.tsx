@@ -23,6 +23,7 @@ import { connectChatWebSocketWithGuestFallback } from '../utils/wsClient';
 import { setStoredAccessToken } from '../utils/api';
 import { SafetyActionModal } from '../components/SafetyActionModal';
 import { TypingIndicator } from '../components/TypingIndicator';
+import { TurnstileWidget } from '../components/TurnstileWidget';
 import { PageTransition, cn } from '../components/ui';
 import type { ServerMessage } from '@randomvibz/shared';
 
@@ -96,6 +97,8 @@ export function TextChatPage() {
   const [queueReason, setQueueReason] = useState<'initial' | 'next' | 'partner_skipped' | 'partner_disconnected'>('initial');
   const [callEndedNotice, setCallEndedNotice] = useState(false);
   const [guestAdultChecked, setGuestAdultChecked] = useState(Boolean(user?.isAdult));
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+  const turnstileTokenRef = useRef<string | null>(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [socketUserId, setSocketUserId] = useState<string | null>(null);
   const socketUserIdRef = useRef<string | null>(null);
@@ -209,10 +212,23 @@ export function TextChatPage() {
           confirmAdult: true,
           acceptTerms: true,
           language: languageRef.current || 'en',
+          turnstileToken: turnstileTokenRef.current || undefined,
         });
         preloadedWsToken = guestSession.wsToken;
-      } catch {
-        // Proceed with zero-auth direct WebSocket below
+      } catch (err) {
+        const code = (err as Error & { code?: string })?.code;
+        if (
+          code === 'TURNSTILE_REQUIRED' ||
+          code === 'TURNSTILE_FAILED' ||
+          code === 'TURNSTILE_NOT_CONFIGURED' ||
+          code === 'RATE_LIMIT_EXCEEDED'
+        ) {
+          setIsStartingGuest(false);
+          setTurnstileResetKey((k) => k + 1);
+          setWsError(err instanceof Error ? err.message : 'Please complete the human check first.');
+          return;
+        }
+        // Fallback smoothly if endpoint is transiently waking
       }
       setIsStartingGuest(false);
     }
@@ -238,6 +254,7 @@ export function TextChatPage() {
             confirmAdult: true,
             acceptTerms: true,
             language: languageRef.current || 'en',
+            turnstileToken: turnstileTokenRef.current || undefined,
           }),
       });
       wsRef.current = ws;
@@ -676,9 +693,9 @@ export function TextChatPage() {
           )}
         </div>
 
-        {/* Direct-Entry Inline 18+ Gate when opened without passing through / */}
+        {/* Direct-Entry Inline 18+ + Cloudflare Turnstile Gate when unverified */}
         {(!isAuthenticated || !user?.isAdult) && (
-          <div className="px-4 py-2.5 bg-white/40 dark:bg-slate-900/40 border-b border-white/65 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="px-4 py-2.5 bg-white/40 dark:bg-slate-900/40 border-b border-white/65 dark:border-white/10 space-y-2 shrink-0">
             <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
               <input
                 type="checkbox"
@@ -693,6 +710,14 @@ export function TextChatPage() {
                 </Link>
               </span>
             </label>
+            <TurnstileWidget
+              appearance="interaction-only"
+              size="compact"
+              resetKey={turnstileResetKey}
+              onToken={(tok) => {
+                turnstileTokenRef.current = tok;
+              }}
+            />
           </div>
         )}
 

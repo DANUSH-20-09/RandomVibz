@@ -130,6 +130,10 @@ export interface UserProfile {
   allowRandomMatch?: boolean;
   isPremium?: boolean;
   premiumBadge?: boolean;
+  isPlus?: boolean;
+  plusTier?: string | null;
+  plusExpiresAt?: string | null;
+  verifiedHuman?: boolean;
 }
 
 export interface RtcSessionDescriptionPayload {
@@ -259,6 +263,28 @@ export const GuestAuthSchema = z.object({
     .max(24)
     .regex(/^[a-zA-Z0-9 _]+$/)
     .optional(),
+  turnstileToken: z.string().min(1).optional(),
+});
+
+export const RequestEmailOtpSchema = z.object({
+  email: z.string().email().max(255),
+  turnstileToken: z.string().min(1).optional(),
+});
+
+export const VerifyEmailOtpSchema = z.object({
+  email: z.string().email().max(255),
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit verification code'),
+  displayName: z
+    .string()
+    .trim()
+    .min(2)
+    .max(24)
+    .regex(/^[a-zA-Z0-9 _]+$/)
+    .optional(),
+  confirmAdult: z.literal(true).optional(),
+  country: z.string().length(2).optional(),
+  language: z.string().min(2).max(5).default('en'),
+  turnstileToken: z.string().min(1).optional(),
 });
 
 export const ReportUserSchema = z.object({
@@ -283,6 +309,8 @@ export type ReportUserInput = z.infer<typeof ReportUserSchema>;
 export type BlockUserInput = z.infer<typeof BlockUserSchema>;
 export type OnboardingInput = z.infer<typeof OnboardingSchema>;
 export type GuestAuthInput = z.infer<typeof GuestAuthSchema>;
+export type RequestEmailOtpInput = z.infer<typeof RequestEmailOtpSchema>;
+export type VerifyEmailOtpInput = z.infer<typeof VerifyEmailOtpSchema>;
 export type ContactSubmissionInput = z.infer<typeof ContactSubmissionSchema>;
 export type UpdateMembershipConfigInput = z.infer<typeof UpdateMembershipConfigSchema>;
 
@@ -500,6 +528,7 @@ export interface JwtPayload {
   email: string;
   username: string;
   role: UserRole;
+  verifiedHuman?: boolean;
   iat?: number;
   exp?: number;
 }
