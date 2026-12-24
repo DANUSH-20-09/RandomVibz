@@ -1028,7 +1028,7 @@ async function endSessionOnly(
     : null;
 
   const session = videoSession || textSession;
-  if (!session || session.status === SessionStatus.ENDED) return null;
+  if (!session) return null;
   if (session.user1Id !== userId && session.user2Id !== userId) return null;
 
   activeVideoPeers.delete(sessionId);

@@ -624,19 +624,23 @@ export class MatchingService {
       }
     }
 
-    await this.clearActiveSessionIfMatching(userId, sessionId);
-
     if (partnerId) {
-      await this.clearActiveSessionIfMatching(partnerId, sessionId);
-      await this.prisma.user.updateMany({
-        where: { id: { in: [userId, partnerId] } },
-        data: { status: UserStatus.ONLINE },
-      });
+      await Promise.all([
+        this.clearActiveSessionIfMatching(userId, sessionId),
+        this.clearActiveSessionIfMatching(partnerId, sessionId),
+        this.prisma.user.updateMany({
+          where: { id: { in: [userId, partnerId] } },
+          data: { status: UserStatus.ONLINE },
+        }),
+      ]);
     } else {
-      await this.prisma.user.update({
-        where: { id: userId },
-        data: { status: UserStatus.ONLINE },
-      });
+      await Promise.all([
+        this.clearActiveSessionIfMatching(userId, sessionId),
+        this.prisma.user.update({
+          where: { id: userId },
+          data: { status: UserStatus.ONLINE },
+        }),
+      ]);
     }
 
     logger.info({ sessionId, userId, partnerId, isVideo }, 'Session ended cleanly');
