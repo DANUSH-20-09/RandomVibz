@@ -24,6 +24,7 @@ import { setStoredAccessToken } from '../utils/api';
 import { SafetyActionModal } from '../components/SafetyActionModal';
 import { TypingIndicator } from '../components/TypingIndicator';
 import { TurnstileWidget } from '../components/TurnstileWidget';
+import { IdleHockeyChatOverlay } from '../components/IdleHockeyChatOverlay';
 import { PageTransition, cn } from '../components/ui';
 import type { ServerMessage } from '@randomvibz/shared';
 
@@ -101,6 +102,9 @@ export function TextChatPage() {
 
   const [messages, setMessages] = useState<TextMessageItem[]>([]);
   const [messageInput, setMessageInput] = useState('');
+  const [chatInputFocused, setChatInputFocused] = useState(false);
+  const [hockeyDismissed, setHockeyDismissed] = useState(false);
+  const chatInputRef = useRef<HTMLInputElement | null>(null);
   const [wsError, setWsError] = useState<string | null>(null);
   const [isStartingGuest, setIsStartingGuest] = useState(false);
   const [isNextPending, setIsNextPending] = useState(false);
@@ -305,6 +309,7 @@ export function TextChatPage() {
             case 'MATCH_FOUND': {
               clearNextPending();
               setCallEndedNotice(false);
+              setHockeyDismissed(false);
               hasActiveSessionRef.current = true;
               sessionIdRef.current = msg.sessionId;
               setSessionId(msg.sessionId);
@@ -343,6 +348,8 @@ export function TextChatPage() {
             case 'PARTNER_DISCONNECTED': {
               clearNextPending();
               resetTyping();
+              setChatInputFocused(false);
+              setHockeyDismissed(false);
               hasActiveSessionRef.current = false;
               sessionIdRef.current = null;
               setSessionId(null);
@@ -364,6 +371,8 @@ export function TextChatPage() {
               const hadSession = hasActiveSessionRef.current;
               hasActiveSessionRef.current = false;
               resetTyping();
+              setChatInputFocused(false);
+              setHockeyDismissed(false);
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
@@ -380,6 +389,8 @@ export function TextChatPage() {
             case 'USER_BLOCKED': {
               hasActiveSessionRef.current = false;
               resetTyping();
+              setChatInputFocused(false);
+              setHockeyDismissed(false);
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
@@ -395,6 +406,15 @@ export function TextChatPage() {
                   acceptTerms: true,
                   language: languageRef.current || 'en',
                 }).catch(() => {});
+                break;
+              }
+              if (
+                msg.code === 'INVALID_MESSAGE' ||
+                msg.code === 'RATE_LIMITED' ||
+                msg.code === 'INVALID_VISION_TOGGLE' ||
+                /invalid message payload/i.test(msg.message)
+              ) {
+                console.warn('[RandomVibz WS]', msg.code, msg.message);
                 break;
               }
               setWsError(msg.message);
@@ -495,6 +515,8 @@ export function TextChatPage() {
   const handleEndChat = useCallback(() => {
     clearNextPending();
     resetTyping();
+    setChatInputFocused(false);
+    setHockeyDismissed(false);
     hasActiveSessionRef.current = false;
     const curSession = sessionIdRef.current;
     sessionIdRef.current = null;
@@ -998,10 +1020,13 @@ export function TextChatPage() {
               )}
             </button>
 
-            <div className="flex-1 flex items-center gap-1.5 px-3.5 rounded-2xl bg-white/80 dark:bg-slate-800/80 border border-white/90 dark:border-white/15 shadow-glass-sm focus-within:border-accent-400 focus-within:bg-white dark:focus-within:bg-slate-800 transition-all">
+            <div className="relative flex-1 flex items-center gap-1.5 px-3.5 rounded-2xl bg-white/80 dark:bg-slate-800/80 border border-white/90 dark:border-white/15 shadow-glass-sm focus-within:border-accent-400 focus-within:bg-white dark:focus-within:bg-slate-800 transition-all overflow-hidden">
               <input
+                ref={chatInputRef}
                 type="text"
                 value={messageInput}
+                onFocus={() => setChatInputFocused(true)}
+                onBlur={() => setChatInputFocused(false)}
                 onChange={(e) => {
                   const next = e.target.value;
                   setMessageInput(next);
@@ -1024,6 +1049,20 @@ export function TextChatPage() {
               >
                 <Send className="w-4 h-4" />
               </button>
+              <IdleHockeyChatOverlay
+                visible={
+                  chatState !== 'connected' &&
+                  !chatInputFocused &&
+                  messageInput.length === 0 &&
+                  !hockeyDismissed
+                }
+                onDismissAndFocus={() => {
+                  setHockeyDismissed(true);
+                  if (chatState === 'connected') {
+                    chatInputRef.current?.focus();
+                  }
+                }}
+              />
             </div>
           </form>
         </div>

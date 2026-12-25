@@ -351,14 +351,38 @@ export function setupWebSocket(app: FastifyInstance) {
 
       const processFrame = async (data: Buffer) => {
         try {
-          const raw = JSON.parse(data.toString());
+          const raw = JSON.parse(data.toString()) as { type?: unknown };
           const parsed = ClientMessage.safeParse(raw);
           if (!parsed.success) {
-            send(connection, {
-              type: 'ERROR',
-              code: 'INVALID_MESSAGE',
-              message: 'Invalid message payload',
-            });
+            const rawType = typeof raw?.type === 'string' ? raw.type : 'unknown';
+            logger.warn(
+              {
+                userId: connection.userId,
+                rawType,
+                issues: parsed.error.issues.map((issue) => ({
+                  path: issue.path.join('.'),
+                  code: issue.code,
+                  message: issue.message,
+                })),
+              },
+              'Rejected WebSocket message payload'
+            );
+
+            // Never interrupt active calls with error banners on background/telemetry events
+            const silentTelemetryTypes = new Set([
+              'UPDATE_VISION_STATE',
+              'HEARTBEAT',
+              'TYPING_START',
+              'TYPING_STOP',
+              'REQUEST_ONLINE_COUNT',
+            ]);
+            if (!silentTelemetryTypes.has(rawType)) {
+              send(connection, {
+                type: 'ERROR',
+                code: 'INVALID_MESSAGE',
+                message: `Malformed ${rawType} frame ignored`,
+              });
+            }
             return;
           }
           await handleMessage(
@@ -371,12 +395,7 @@ export function setupWebSocket(app: FastifyInstance) {
             pubsub
           );
         } catch (err) {
-          logger.warn({ err, userId: connection.userId }, 'Failed to process WebSocket frame');
-          send(connection, {
-            type: 'ERROR',
-            code: 'INVALID_MESSAGE',
-            message: 'Invalid message format',
-          });
+          logger.warn({ err, userId: connection.userId }, 'Failed to parse WebSocket JSON frame');
         }
       };
 
@@ -642,14 +661,18 @@ async function handleMessage(
         break;
       }
 
+      const incomingFaceVisible = message.vision?.faceVisible ?? message.faceVisible ?? false;
+      const incomingGender = message.vision?.estimatedGender ?? message.estimatedGender ?? 'unknown';
+      const incomingConfidence = message.vision?.confidence ?? message.confidence ?? 0;
+
       // Reject impossible gender classification flips while an active session is already in progress
       if (
         ws.activeSessionId &&
         ws.visionCommittedInCall &&
         ws.visionState &&
         ws.visionState.estimatedGender !== 'unknown' &&
-        message.estimatedGender !== 'unknown' &&
-        message.estimatedGender !== ws.visionState.estimatedGender
+        incomingGender !== 'unknown' &&
+        incomingGender !== ws.visionState.estimatedGender
       ) {
         send(ws, {
           type: 'ERROR',
@@ -660,9 +683,9 @@ async function handleMessage(
       }
 
       const nextVision: ClientVisionState = {
-        faceVisible: message.faceVisible,
-        estimatedGender: message.estimatedGender,
-        confidence: message.confidence,
+        faceVisible: incomingFaceVisible,
+        estimatedGender: incomingGender,
+        confidence: incomingConfidence,
       };
       ws.visionState = nextVision;
       if (ws.activeSessionId && nextVision.estimatedGender !== 'unknown') {
@@ -697,7 +720,7 @@ async function handleMessage(
     case 'NEXT_USER':
       await handleNextUser(
         ws,
-        message.sessionId,
+        message.sessionId ?? '',
         message.preferences,
         message.vision,
         fastify,

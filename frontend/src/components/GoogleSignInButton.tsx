@@ -33,12 +33,14 @@ declare global {
 
 interface GoogleSignInButtonProps {
   mode?: 'signin' | 'signup';
+  hideWhenUnconfigured?: boolean;
   onSuccess?: () => void;
   onError?: (message: string) => void;
 }
 
 export function GoogleSignInButton({
   mode = 'signin',
+  hideWhenUnconfigured = false,
   onSuccess,
   onError,
 }: GoogleSignInButtonProps) {
@@ -139,6 +141,9 @@ export function GoogleSignInButton({
   }, [configState.configured, configState.clientId, googleLogin, mode, onError, onSuccess]);
 
   if (configState.loading || submitting) {
+    if (hideWhenUnconfigured && configState.loading) {
+      return null;
+    }
     return (
       <div className="flex items-center justify-center gap-2.5 py-3.5 px-5 rounded-2xl bg-surface-secondary dark:bg-slate-800/80 border border-border text-sm text-ink-secondary">
         <Loader2 className="w-4 h-4 animate-spin text-accent-600 dark:text-accent-400" />
@@ -148,6 +153,9 @@ export function GoogleSignInButton({
   }
 
   if (!configState.configured) {
+    if (hideWhenUnconfigured) {
+      return null;
+    }
     return (
       <div className="rounded-2xl bg-cream dark:bg-slate-800/80 border border-border p-4 text-left space-y-2">
         <div className="flex items-center gap-2 text-sm font-semibold text-ink">

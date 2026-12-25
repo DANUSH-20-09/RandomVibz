@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import Fastify, { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { ClientMessage } from '@randomvibz/shared';
 import { registerZodCompiler } from '../zod.js';
 
 describe('registerZodCompiler', () => {
@@ -80,5 +81,41 @@ describe('registerZodCompiler', () => {
       success: false,
       error: { code: 'INTERNAL_SERVER_ERROR' },
     });
+  });
+
+  it('validates all frontend-backend WebSocket ClientMessage payloads including UPDATE_VISION_STATE', () => {
+    const flatVision = ClientMessage.safeParse({
+      type: 'UPDATE_VISION_STATE',
+      faceVisible: true,
+      estimatedGender: 'female',
+      confidence: 0.87,
+    });
+    expect(flatVision.success).toBe(true);
+
+    const nestedVision = ClientMessage.safeParse({
+      type: 'UPDATE_VISION_STATE',
+      vision: { faceVisible: true, estimatedGender: 'unknown', confidence: 0 },
+    });
+    expect(nestedVision.success).toBe(true);
+
+    const joinVideo = ClientMessage.safeParse({
+      type: 'JOIN_VIDEO_QUEUE',
+      preferences: { language: 'en-US', interests: ['music'], girlsOnly: false },
+      vision: { faceVisible: true, estimatedGender: 'male', confidence: 0.8 },
+    });
+    expect(joinVideo.success).toBe(true);
+
+    const nextUser = ClientMessage.safeParse({
+      type: 'NEXT_USER',
+      preferences: { language: 'te' },
+    });
+    expect(nextUser.success).toBe(true);
+
+    const signal = ClientMessage.safeParse({
+      type: 'VIDEO_SIGNAL',
+      sessionId: 'sess-1',
+      signal: { type: 'ice-candidate', payload: { candidate: 'abc', sdpMid: '0', sdpMLineIndex: 0 } },
+    });
+    expect(signal.success).toBe(true);
   });
 });

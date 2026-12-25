@@ -251,8 +251,8 @@ export const ClientVisionStateSchema = z.object({
 export type ClientVisionState = z.infer<typeof ClientVisionStateSchema>;
 
 export const MatchPreferencesSchema = z.object({
-  country: z.string().length(2).optional(),
-  language: z.string().min(2).max(5).optional(),
+  country: z.string().trim().min(2).max(4).optional(),
+  language: z.string().trim().min(2).max(16).optional(),
   girlsOnly: z.boolean().optional(),
   interests: z.array(z.string().trim().min(1).max(32)).max(10).optional(),
 });
@@ -342,9 +342,10 @@ export const JoinVideoQueueMessage = z.object({
 
 export const UpdateVisionStateMessage = z.object({
   type: z.literal('UPDATE_VISION_STATE'),
-  faceVisible: z.boolean(),
-  estimatedGender: VisionGenderSchema.default('unknown'),
-  confidence: z.number().min(0).max(1).default(0),
+  faceVisible: z.boolean().optional(),
+  estimatedGender: VisionGenderSchema.optional(),
+  confidence: z.number().min(0).max(1).optional(),
+  vision: ClientVisionStateSchema.optional(),
 });
 
 export const LeaveQueueMessage = z.object({
@@ -359,7 +360,7 @@ export const TextMessageMessage = z.object({
 
 export const NextUserMessage = z.object({
   type: z.literal('NEXT_USER'),
-  sessionId: z.string(),
+  sessionId: z.string().optional(),
   preferences: MatchPreferencesSchema.optional(),
   vision: ClientVisionStateSchema.optional(),
 });

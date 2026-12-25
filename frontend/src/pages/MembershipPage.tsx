@@ -137,6 +137,18 @@ export function MembershipPage() {
     enabled: Boolean(isAuthenticated && user),
   });
 
+  const { data: authConfig } = useQuery<{ googleConfigured: boolean }>({
+    queryKey: ['auth', 'config'],
+    queryFn: async () => {
+      const res = await apiFetch('/api/auth/config');
+      const json = await res.json();
+      return {
+        googleConfigured: Boolean(json?.data?.googleConfigured && json?.data?.googleClientId),
+      };
+    },
+    staleTime: 5 * 60 * 1000,
+  });
+
   const effectiveGeo = planData?.geo ?? contextGeo;
   const isIndia = effectiveGeo.isIndia;
   const plansByDuration = planData?.plansByDuration ?? effectiveGeo.plansByDuration;
@@ -758,22 +770,27 @@ export function MembershipPage() {
               onSuccess={handleMembershipAuthSuccess}
             />
 
-            <div className="relative py-1">
-              <div className="absolute inset-0 flex items-center" aria-hidden="true">
-                <div className="w-full border-t border-border" />
-              </div>
-              <div className="relative flex justify-center text-[11px] uppercase tracking-wider">
-                <span className="px-3 rounded-full bg-cream dark:bg-slate-800 text-ink-muted">
-                  Or continue with Google
-                </span>
-              </div>
-            </div>
+            {authConfig?.googleConfigured && (
+              <>
+                <div className="relative py-1">
+                  <div className="absolute inset-0 flex items-center" aria-hidden="true">
+                    <div className="w-full border-t border-border" />
+                  </div>
+                  <div className="relative flex justify-center text-[11px] uppercase tracking-wider">
+                    <span className="px-3 rounded-full bg-cream dark:bg-slate-800 text-ink-muted">
+                      Or continue with Google
+                    </span>
+                  </div>
+                </div>
 
-            <GoogleSignInButton
-              mode="signin"
-              onSuccess={handleMembershipAuthSuccess}
-              onError={(msg) => setError(msg)}
-            />
+                <GoogleSignInButton
+                  mode="signin"
+                  hideWhenUnconfigured
+                  onSuccess={handleMembershipAuthSuccess}
+                  onError={(msg) => setError(msg)}
+                />
+              </>
+            )}
           </GlassCard>
         </div>
       )}

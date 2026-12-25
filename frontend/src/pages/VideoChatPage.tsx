@@ -19,6 +19,7 @@ import {
   Tag,
   X,
   SlidersHorizontal,
+  Settings,
   ShieldAlert,
   Loader2,
 } from 'lucide-react';
@@ -32,8 +33,9 @@ import { SafetyActionModal } from '../components/SafetyActionModal';
 import { TypingIndicator } from '../components/TypingIndicator';
 import { BrandMark } from '../components/BrandLogo';
 import { TurnstileWidget } from '../components/TurnstileWidget';
+import { IdleHockeyChatOverlay } from '../components/IdleHockeyChatOverlay';
 import { PageTransition, cn } from '../components/ui';
-import type { ClientVisionState, ServerMessage } from '@randomvibz/shared';
+import type { ClientMessage, ClientVisionState, ServerMessage } from '@randomvibz/shared';
 
 type CallState =
   | 'idle'
@@ -113,6 +115,7 @@ export function VideoChatPage() {
   const [tagDraft, setTagDraft] = useState('');
   const [girlsOnly, setGirlsOnly] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
+  const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
 
   const [wsError, setWsError] = useState<string | null>(null);
   const [isStartingGuest, setIsStartingGuest] = useState(false);
@@ -122,6 +125,9 @@ export function VideoChatPage() {
 
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [messageInput, setMessageInput] = useState('');
+  const [chatInputFocused, setChatInputFocused] = useState(false);
+  const [hockeyDismissed, setHockeyDismissed] = useState(false);
+  const chatInputRef = useRef<HTMLInputElement | null>(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [guestAdultChecked, setGuestAdultChecked] = useState(Boolean(user?.isAdult));
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
@@ -196,7 +202,6 @@ export function VideoChatPage() {
     handleVideoSignal,
     toggleMic,
     toggleCam,
-    flipCamera,
     selectVideoDevice,
     selectAudioDevice,
   } = useWebRTC({
@@ -260,13 +265,12 @@ export function VideoChatPage() {
   const sendJoinVideoQueue = useCallback(
     (socket: WebSocket, prefsOverride?: ReturnType<typeof buildPreferences>) => {
       if (socket.readyState !== WebSocket.OPEN) return;
-      socket.send(
-        JSON.stringify({
-          type: 'JOIN_VIDEO_QUEUE',
-          preferences: prefsOverride ?? buildPreferences(),
-          vision: visionRef.current,
-        })
-      );
+      const payload: ClientMessage = {
+        type: 'JOIN_VIDEO_QUEUE',
+        preferences: prefsOverride ?? buildPreferences(),
+        vision: visionRef.current,
+      };
+      socket.send(JSON.stringify(payload));
     },
     [buildPreferences]
   );
@@ -394,6 +398,7 @@ export function VideoChatPage() {
             case 'MATCH_FOUND': {
               clearNextPending();
               setCallEndedNotice(false);
+              setHockeyDismissed(false);
               connectedBannerSessionRef.current = msg.sessionId;
               hasActiveSessionRef.current = true;
               sessionIdRef.current = msg.sessionId;
@@ -442,6 +447,8 @@ export function VideoChatPage() {
               cleanupPeerConnection();
               sendTypingSignal(false);
               setPartnerTyping(false);
+              setChatInputFocused(false);
+              setHockeyDismissed(false);
               connectedBannerSessionRef.current = null;
               hasActiveSessionRef.current = false;
               sessionIdRef.current = null;
@@ -466,6 +473,8 @@ export function VideoChatPage() {
               cleanupPeerConnection();
               sendTypingSignal(false);
               setPartnerTyping(false);
+              setChatInputFocused(false);
+              setHockeyDismissed(false);
               connectedBannerSessionRef.current = null;
               sessionIdRef.current = null;
               setSessionId(null);
@@ -485,6 +494,8 @@ export function VideoChatPage() {
               cleanupPeerConnection();
               sendTypingSignal(false);
               setPartnerTyping(false);
+              setChatInputFocused(false);
+              setHockeyDismissed(false);
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
@@ -500,6 +511,15 @@ export function VideoChatPage() {
                   acceptTerms: true,
                   language: languageRef.current || 'en',
                 }).catch(() => {});
+                break;
+              }
+              if (
+                msg.code === 'INVALID_MESSAGE' ||
+                msg.code === 'RATE_LIMITED' ||
+                msg.code === 'INVALID_VISION_TOGGLE' ||
+                /invalid message payload/i.test(msg.message)
+              ) {
+                console.warn('[RandomVibz WS]', msg.code, msg.message);
                 break;
               }
               setWsError(msg.message);
@@ -598,14 +618,13 @@ export function VideoChatPage() {
 
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       if (curSession) {
-        wsRef.current.send(
-          JSON.stringify({
-            type: 'NEXT_USER',
-            sessionId: curSession,
-            preferences: buildPreferences(),
-            vision: visionRef.current,
-          })
-        );
+        const nextPayload: ClientMessage = {
+          type: 'NEXT_USER',
+          sessionId: curSession,
+          preferences: buildPreferences(),
+          vision: visionRef.current,
+        };
+        wsRef.current.send(JSON.stringify(nextPayload));
       } else {
         sendJoinVideoQueue(wsRef.current);
       }
@@ -620,6 +639,8 @@ export function VideoChatPage() {
     cleanupPeerConnection();
     stopMediaTracks();
     resetTyping();
+    setChatInputFocused(false);
+    setHockeyDismissed(false);
     hasActiveSessionRef.current = false;
     connectedBannerSessionRef.current = null;
     const curSession = sessionIdRef.current;
@@ -692,12 +713,13 @@ export function VideoChatPage() {
     if (stateFlipped || now - lastVisionSentAtRef.current >= 2500) {
       lastVisionSentRef.current = serialized;
       lastVisionSentAtRef.current = now;
-      ws.send(
-        JSON.stringify({
-          type: 'UPDATE_VISION_STATE',
-          vision: nextVision,
-        })
-      );
+      const visionPayload: ClientMessage = {
+        type: 'UPDATE_VISION_STATE',
+        faceVisible: nextVision.faceVisible,
+        estimatedGender: nextVision.estimatedGender,
+        confidence: nextVision.confidence,
+      };
+      ws.send(JSON.stringify(visionPayload));
     }
   }, [callState, facePresence.confidence, facePresence.estimatedGender, facePresence.faceVisible, isInVideoSession]);
 
@@ -895,11 +917,11 @@ export function VideoChatPage() {
 
   return (
     <PageTransition className="flex-1 min-h-0 flex flex-col w-full max-w-[1440px] mx-auto px-3 sm:px-5 pb-2">
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(360px,45%)_1fr] gap-3">
-        {/* LEFT COLUMN: Stacked Stranger Video (top) + Local Camera Preview (bottom) */}
-        <div className="grid grid-rows-2 gap-3 h-[500px] sm:h-[580px] lg:h-full min-h-0">
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[44%_1fr] gap-3">
+        {/* LEFT COLUMN: Two equal-height (50% / 50%) stacked video panes */}
+        <div className="grid grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-3 h-[460px] sm:h-[540px] lg:h-full min-h-0">
           {/* Remote Stranger Video Feed (Frosted Glass Portal matching Home Card) */}
-          <div className="relative frosted-portal overflow-hidden flex items-center justify-center">
+          <div className="relative frosted-portal h-full min-h-0 overflow-hidden flex items-center justify-center">
             <video
               ref={remoteVideoRef}
               autoPlay
@@ -914,7 +936,7 @@ export function VideoChatPage() {
                 }
               }}
               className={cn(
-                'w-full h-full object-cover transition-opacity duration-300',
+                'w-full h-full object-cover object-center transition-opacity duration-300',
                 callState === 'connected' || callState === 'reconnecting' ? 'opacity-100' : 'opacity-0'
               )}
             />
@@ -1095,26 +1117,26 @@ export function VideoChatPage() {
           </div>
 
           {/* Local Camera Preview Feed (Frosted Glass Portal matching Home Card) */}
-          <div className="relative frosted-portal overflow-hidden flex items-center justify-center">
+          <div className="relative frosted-portal h-full min-h-0 overflow-hidden flex items-center justify-center">
             <video
               ref={localVideoRef}
               autoPlay
               muted
               playsInline
               className={cn(
-                'w-full h-full object-cover -scale-x-100 transition-all duration-300',
+                'w-full h-full object-cover object-center -scale-x-100 transition-all duration-300',
                 mediaReady && isCamOn ? 'opacity-100' : 'opacity-0',
-                facePresence.blurLocalPreview && 'blur-md scale-[1.03]'
+                facePresence.blurLocalPreview && 'blur-md'
               )}
             />
 
-            {/* Pre-start & In-call Client-Side Face Presence Pill Overlay */}
+            {/* Pre-start & In-call Client-Side Face Presence Pill Overlay (Centered cleanly on preview) */}
             {mediaReady && isCamOn && !facePresence.faceVisible && (!isInVideoSession || facePresence.blurLocalPreview) && (
-              <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 w-max max-w-[90%]">
+              <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 w-max max-w-[88%]">
                 <div
                   role="status"
                   className={cn(
-                    'px-4 py-2 rounded-2xl bg-slate-950/85 text-white backdrop-blur-md shadow-lg text-center border',
+                    'px-4 py-2.5 rounded-2xl bg-slate-950/85 text-white backdrop-blur-md shadow-lg text-center border',
                     facePresence.blurLocalPreview ? 'border-rose-400/50' : 'border-white/15'
                   )}
                 >
@@ -1138,7 +1160,7 @@ export function VideoChatPage() {
 
             {/* Camera Off or Permission Prompt Fallback */}
             {(!mediaReady || !isCamOn) && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center p-5 pb-16 sm:pb-20 text-center text-ink">
+              <div className="absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-ink">
                 {mediaError ? (
                   <div className="max-w-xs space-y-3 px-4 py-3 rounded-2xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border border-white/85 dark:border-white/15 shadow-glass-sm">
                     <ShieldAlert className="w-8 h-8 text-accent-600 dark:text-accent-400 mx-auto" />
@@ -1179,74 +1201,115 @@ export function VideoChatPage() {
               </div>
             )}
 
-            {/* Centered-bottom Frosted Glass Device Controls & Selectors */}
-            <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1 w-[94%] max-w-[290px]">
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
+            {/* Compact Bottom-Right Frosted Controls (Mic, Camera, Device Settings) */}
+            <div className="absolute bottom-3 right-3 z-20 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={toggleMic}
+                aria-label={isMicOn ? 'Mute microphone' : 'Unmute microphone'}
+                title={isMicOn ? 'Mute microphone' : 'Unmute microphone'}
+                className={cn(
+                  'p-2 rounded-xl backdrop-blur-md shadow-glass-sm border transition-all',
+                  isMicOn
+                    ? 'bg-white/90 dark:bg-slate-900/85 hover:bg-white dark:hover:bg-slate-800 text-ink border-white/90 dark:border-white/15'
+                    : 'bg-rose-500 text-white border-rose-400'
+                )}
+              >
+                {isMicOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={toggleCam}
+                aria-label={isCamOn ? 'Turn off camera' : 'Turn on camera'}
+                title={isCamOn ? 'Turn off camera' : 'Turn on camera'}
+                className={cn(
+                  'p-2 rounded-xl backdrop-blur-md shadow-glass-sm border transition-all',
+                  isCamOn
+                    ? 'bg-white/90 dark:bg-slate-900/85 hover:bg-white dark:hover:bg-slate-800 text-ink border-white/90 dark:border-white/15'
+                    : 'bg-rose-500 text-white border-rose-400'
+                )}
+              >
+                {isCamOn ? <VideoIcon className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
+              </button>
+              {(videoDevices.length > 0 || audioDevices.length > 0) && (
                 <button
                   type="button"
-                  onClick={flipCamera}
-                  className="px-3 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/85 backdrop-blur-md hover:bg-white dark:hover:bg-slate-800 text-ink text-xs font-semibold border border-white/90 dark:border-white/15 shadow-glass-sm transition-all"
-                >
-                  Flip Camera
-                </button>
-                <button
-                  type="button"
-                  onClick={toggleMic}
-                  aria-label={isMicOn ? 'Mute microphone' : 'Unmute microphone'}
+                  onClick={() => setDeviceMenuOpen((o) => !o)}
+                  aria-label="Camera and microphone settings"
+                  aria-expanded={deviceMenuOpen}
+                  title="Audio & Video Devices"
                   className={cn(
-                    'p-1.5 rounded-xl backdrop-blur-md shadow-glass-sm border transition-all',
-                    isMicOn
-                      ? 'bg-white/90 dark:bg-slate-900/85 hover:bg-white dark:hover:bg-slate-800 text-ink border-white/90 dark:border-white/15'
-                      : 'bg-rose-500 text-white border-rose-400'
+                    'p-2 rounded-xl backdrop-blur-md shadow-glass-sm border transition-all',
+                    deviceMenuOpen
+                      ? 'bg-accent-500 text-white border-accent-400'
+                      : 'bg-white/90 dark:bg-slate-900/85 hover:bg-white dark:hover:bg-slate-800 text-ink border-white/90 dark:border-white/15'
                   )}
                 >
-                  {isMicOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+                  <Settings className="w-4 h-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={toggleCam}
-                  aria-label={isCamOn ? 'Turn off camera' : 'Turn on camera'}
-                  className={cn(
-                    'p-1.5 rounded-xl backdrop-blur-md shadow-glass-sm border transition-all',
-                    isCamOn
-                      ? 'bg-white/90 dark:bg-slate-900/85 hover:bg-white dark:hover:bg-slate-800 text-ink border-white/90 dark:border-white/15'
-                      : 'bg-rose-500 text-white border-rose-400'
-                  )}
-                >
-                  {isCamOn ? <VideoIcon className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
-                </button>
-              </div>
-
-              {videoDevices.length > 0 && (
-                <select
-                  aria-label="Camera device"
-                  value={selectedVideoId}
-                  onChange={(e) => selectVideoDevice(e.target.value)}
-                  className="w-full max-w-[240px] px-2.5 py-1 rounded-lg bg-white/90 dark:bg-slate-900/85 backdrop-blur-md text-ink text-[11px] font-medium border border-white/90 dark:border-white/15 truncate shadow-glass-sm focus:outline-none"
-                >
-                  {videoDevices.map((d, idx) => (
-                    <option key={d.deviceId || idx} value={d.deviceId}>
-                      {d.label || `Camera ${idx + 1}`}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              {audioDevices.length > 0 && (
-                <select
-                  aria-label="Microphone device"
-                  value={selectedAudioId}
-                  onChange={(e) => selectAudioDevice(e.target.value)}
-                  className="w-full max-w-[272px] px-2.5 py-1 rounded-lg bg-white/90 dark:bg-slate-900/85 backdrop-blur-md text-ink text-[11px] font-medium border border-white/90 dark:border-white/15 truncate shadow-glass-sm focus:outline-none"
-                >
-                  {audioDevices.map((d, idx) => (
-                    <option key={d.deviceId || idx} value={d.deviceId}>
-                      {d.label || `Microphone ${idx + 1}`}
-                    </option>
-                  ))}
-                </select>
               )}
             </div>
+
+            {/* Collapsible Device Selector Popover (tucked in bottom-right, never covering face) */}
+            {deviceMenuOpen && (videoDevices.length > 0 || audioDevices.length > 0) && (
+              <div className="absolute bottom-14 right-3 z-30 w-60 max-w-[calc(100%-1.5rem)] p-3 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-white/90 dark:border-white/15 shadow-glass space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-ink-secondary">
+                    Devices
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDeviceMenuOpen(false)}
+                    aria-label="Close device settings"
+                    className="p-0.5 rounded-md text-ink-muted hover:text-ink"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {videoDevices.length > 0 && (
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-ink-secondary">Camera</span>
+                    <select
+                      aria-label="Camera device"
+                      value={selectedVideoId}
+                      onChange={(e) => {
+                        selectVideoDevice(e.target.value);
+                        setDeviceMenuOpen(false);
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-xl bg-surface-secondary dark:bg-slate-800 text-ink text-xs font-medium border border-border-subtle truncate focus:outline-none"
+                    >
+                      {videoDevices.map((d, idx) => (
+                        <option key={d.deviceId || idx} value={d.deviceId}>
+                          {d.label || `Camera ${idx + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {audioDevices.length > 0 && (
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-ink-secondary">Microphone</span>
+                    <select
+                      aria-label="Microphone device"
+                      value={selectedAudioId}
+                      onChange={(e) => {
+                        selectAudioDevice(e.target.value);
+                        setDeviceMenuOpen(false);
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-xl bg-surface-secondary dark:bg-slate-800 text-ink text-xs font-medium border border-border-subtle truncate focus:outline-none"
+                    >
+                      {audioDevices.map((d, idx) => (
+                        <option key={d.deviceId || idx} value={d.deviceId}>
+                          {d.label || `Microphone ${idx + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1580,10 +1643,13 @@ export function VideoChatPage() {
                 )}
               </button>
 
-              <div className="flex-1 flex items-center gap-1.5 px-3.5 rounded-2xl bg-white/80 dark:bg-slate-800/80 border border-white/90 dark:border-white/15 shadow-glass-sm focus-within:border-accent-400 focus-within:bg-white dark:focus-within:bg-slate-800 transition-all">
+              <div className="relative flex-1 flex items-center gap-1.5 px-3.5 rounded-2xl bg-white/80 dark:bg-slate-800/80 border border-white/90 dark:border-white/15 shadow-glass-sm focus-within:border-accent-400 focus-within:bg-white dark:focus-within:bg-slate-800 transition-all overflow-hidden">
                 <input
+                  ref={chatInputRef}
                   type="text"
                   value={messageInput}
+                  onFocus={() => setChatInputFocused(true)}
+                  onBlur={() => setChatInputFocused(false)}
                   onChange={(e) => handleMessageInputChange(e.target.value)}
                   disabled={callState !== 'connected'}
                   placeholder={
@@ -1602,6 +1668,20 @@ export function VideoChatPage() {
                 >
                   <Send className="w-4 h-4" />
                 </button>
+                <IdleHockeyChatOverlay
+                  visible={
+                    callState !== 'connected' &&
+                    !chatInputFocused &&
+                    messageInput.length === 0 &&
+                    !hockeyDismissed
+                  }
+                  onDismissAndFocus={() => {
+                    setHockeyDismissed(true);
+                    if (callState === 'connected') {
+                      chatInputRef.current?.focus();
+                    }
+                  }}
+                />
               </div>
             </form>
           </div>
