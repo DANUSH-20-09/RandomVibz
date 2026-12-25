@@ -1,4 +1,4 @@
-// Random Vibz Backend - Email Delivery Service (Resend + SMTP Fallback + Safe Dev Log)
+// Random Vibz Backend - Email Delivery Service (Resend + Brevo HTTPS APIs + SMTP Fallback + Safe Dev Log)
 import nodemailer from 'nodemailer';
 import { config } from '../config.js';
 import { logger } from '../utils/logger.js';
@@ -11,34 +11,189 @@ interface SendEmailParams {
   devOtpCode?: string;
 }
 
-export async function sendEmail(params: SendEmailParams): Promise<{ provider: 'resend' | 'smtp' | 'dev-log' }> {
-  const from = config.EMAIL_FROM || 'RandomVibz <noreply@randomvibz.com>';
+export class EmailDeliveryError extends Error {
+  statusCode: number;
+  code: string;
+  userMessage: string;
+  providerDetail?: string;
+
+  constructor(params: {
+    message: string;
+    userMessage: string;
+    statusCode: number;
+    code: string;
+    providerDetail?: string;
+  }) {
+    super(params.message);
+    this.name = 'EmailDeliveryError';
+    this.statusCode = params.statusCode;
+    this.code = params.code;
+    this.userMessage = params.userMessage;
+    this.providerDetail = params.providerDetail;
+  }
+}
+
+export function parseEmailFromAddress(rawFrom: string): { name: string; email: string } {
+  const trimmed = rawFrom.trim();
+  const angleMatch = trimmed.match(/^(?:"?([^"]*)"?\s*)?<([^>\s]+@[^>\s]+)>$/);
+  if (angleMatch) {
+    return {
+      name: angleMatch[1]?.trim() || 'RandomVibz',
+      email: angleMatch[2].trim(),
+    };
+  }
+  if (trimmed.includes('@')) {
+    return { name: 'RandomVibz', email: trimmed };
+  }
+  return { name: 'RandomVibz', email: 'noreply@randomvibz.com' };
+}
+
+export async function sendEmail(
+  params: SendEmailParams
+): Promise<{ provider: 'resend' | 'brevo' | 'smtp' | 'dev-log' }> {
+  const from = config.EMAIL_FROM?.trim() || 'RandomVibz <noreply@randomvibz.com>';
   const resendKey = config.RESEND_API_KEY?.trim();
 
   if (resendKey) {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from,
-        to: [params.to],
-        subject: params.subject,
-        html: params.html,
-        text: params.text,
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
+    let res: Response;
+    try {
+      res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from,
+          to: [params.to],
+          subject: params.subject,
+          html: params.html,
+          text: params.text,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch (networkErr) {
+      console.error('[OTP_SEND_ERROR] Resend network error:', networkErr);
+      throw new EmailDeliveryError({
+        message: 'Network failure reaching Resend API',
+        userMessage: 'Could not reach the email delivery service. Please try again shortly.',
+        statusCode: 502,
+        code: 'EMAIL_NETWORK_ERROR',
+        providerDetail: networkErr instanceof Error ? networkErr.message : String(networkErr),
+      });
+    }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      logger.error({ status: res.status, body: errText.slice(0, 200) }, 'Resend email delivery failed');
-      throw new Error('Failed to send verification email via Resend');
+      console.error('[OTP_SEND_ERROR] Resend rejected request:', res.status, errText.slice(0, 300));
+      logger.error({ status: res.status, from, body: errText.slice(0, 300) }, 'Resend email delivery failed');
+
+      if (res.status === 429) {
+        throw new EmailDeliveryError({
+          message: 'Resend rate limit exceeded',
+          userMessage: 'Too many OTP requests — try again in 1 minute.',
+          statusCode: 429,
+          code: 'OTP_RATE_LIMITED',
+          providerDetail: errText.slice(0, 200),
+        });
+      }
+
+      const isConfigIssue =
+        res.status === 401 ||
+        res.status === 403 ||
+        res.status === 422 ||
+        /verify|domain|api key|unauthorized|forbidden/i.test(errText);
+      if (isConfigIssue) {
+        throw new EmailDeliveryError({
+          message: `Resend rejected sender or API key (${res.status})`,
+          userMessage:
+            'Email sender configuration needs attention on the server (verify EMAIL_FROM domain and RESEND_API_KEY).',
+          statusCode: 502,
+          code: 'EMAIL_PROVIDER_CONFIG_ERROR',
+          providerDetail: errText.slice(0, 200),
+        });
+      }
+
+      throw new EmailDeliveryError({
+        message: `Resend API error (${res.status})`,
+        userMessage: 'Unable to send verification email right now. Please try again shortly.',
+        statusCode: 502,
+        code: 'EMAIL_DELIVERY_FAILED',
+        providerDetail: errText.slice(0, 200),
+      });
     }
 
     return { provider: 'resend' };
+  }
+
+  const brevoKey = config.BREVO_API_KEY?.trim();
+  if (brevoKey) {
+    const sender = parseEmailFromAddress(from);
+    let res: Response;
+    try {
+      res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': brevoKey,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          sender,
+          to: [{ email: params.to }],
+          subject: params.subject,
+          htmlContent: params.html,
+          textContent: params.text,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch (networkErr) {
+      console.error('[OTP_SEND_ERROR] Brevo network error:', networkErr);
+      throw new EmailDeliveryError({
+        message: 'Network failure reaching Brevo API',
+        userMessage: 'Could not reach the email delivery service. Please try again shortly.',
+        statusCode: 502,
+        code: 'EMAIL_NETWORK_ERROR',
+        providerDetail: networkErr instanceof Error ? networkErr.message : String(networkErr),
+      });
+    }
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.error('[OTP_SEND_ERROR] Brevo rejected request:', res.status, errText.slice(0, 300));
+      logger.error({ status: res.status, sender: sender.email, body: errText.slice(0, 300) }, 'Brevo email delivery failed');
+
+      if (res.status === 429) {
+        throw new EmailDeliveryError({
+          message: 'Brevo rate limit exceeded',
+          userMessage: 'Too many OTP requests — try again in 1 minute.',
+          statusCode: 429,
+          code: 'OTP_RATE_LIMITED',
+          providerDetail: errText.slice(0, 200),
+        });
+      }
+
+      if (res.status === 401 || res.status === 403 || res.status === 400) {
+        throw new EmailDeliveryError({
+          message: `Brevo rejected sender or API key (${res.status})`,
+          userMessage:
+            'Email sender configuration needs attention on the server (verify EMAIL_FROM sender and BREVO_API_KEY).',
+          statusCode: 502,
+          code: 'EMAIL_PROVIDER_CONFIG_ERROR',
+          providerDetail: errText.slice(0, 200),
+        });
+      }
+
+      throw new EmailDeliveryError({
+        message: `Brevo API error (${res.status})`,
+        userMessage: 'Unable to send verification email right now. Please try again shortly.',
+        statusCode: 502,
+        code: 'EMAIL_DELIVERY_FAILED',
+        providerDetail: errText.slice(0, 200),
+      });
+    }
+
+    return { provider: 'brevo' };
   }
 
   const smtpHost = config.SMTP_HOST?.trim();
@@ -79,10 +234,12 @@ export async function sendEmail(params: SendEmailParams): Promise<{ provider: 'r
     return { provider: 'dev-log' };
   }
 
-  throw Object.assign(
-    new Error('Email delivery service is not configured on the server.'),
-    { statusCode: 503, code: 'EMAIL_SERVICE_NOT_CONFIGURED' }
-  );
+  throw new EmailDeliveryError({
+    message: 'Email delivery service is not configured on the server.',
+    userMessage: 'Email service is not configured yet. Please add RESEND_API_KEY or BREVO_API_KEY on the server.',
+    statusCode: 503,
+    code: 'EMAIL_SERVICE_NOT_CONFIGURED',
+  });
 }
 
 export async function sendOtpEmail(params: {

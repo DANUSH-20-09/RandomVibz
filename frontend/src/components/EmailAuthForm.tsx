@@ -59,6 +59,7 @@ export function EmailAuthForm({
       const msg = err instanceof Error ? err.message : 'Unable to send verification code.';
       setLocalError(msg);
       onError?.(msg);
+      setTurnstileToken(null);
       setTurnstileResetKey((k) => k + 1);
     } finally {
       setSubmitting(false);
@@ -104,6 +105,8 @@ export function EmailAuthForm({
       const msg = err instanceof Error ? err.message : 'Verification failed. Check your 6-digit code.';
       setLocalError(msg);
       onError?.(msg);
+      setTurnstileToken(null);
+      setTurnstileResetKey((k) => k + 1);
     } finally {
       setSubmitting(false);
     }
@@ -210,6 +213,7 @@ export function EmailAuthForm({
                 setStep('request');
                 setLocalError('');
                 setStatusNote('');
+                setTurnstileToken(null);
                 setTurnstileResetKey((k) => k + 1);
               }}
               className="inline-flex items-center gap-1 text-accent-600 dark:text-indigo-300 font-semibold hover:underline"

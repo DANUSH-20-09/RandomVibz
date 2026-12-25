@@ -36,7 +36,7 @@ import { isAtLeast18 } from '../utils/age.js';
 import { getMembershipStatusForUser } from '../services/payment.service.js';
 import { hashPassword, verifyPassword } from '../services/password.js';
 import { verifyTurnstileToken } from '../services/turnstile.js';
-import { sendOtpEmail } from '../lib/email.js';
+import { EmailDeliveryError, sendOtpEmail } from '../lib/email.js';
 import { consumeRateLimit } from '../utils/rate-limiter.js';
 import { hashIpAddress, sanitizeDisplayName } from '../services/moderation.js';
 import { logger } from '../utils/logger.js';
@@ -263,10 +263,11 @@ export async function registerAuthRoutes(app: FastifyInstance) {
   );
 
   // Step 1 of Mail ID Login / Plus Account Upgrade: Request 6-digit OTP after Turnstile
-  app.post<{ Body: RequestEmailOtpInput }>(
-    '/api/auth/email/request-otp',
-    { schema: { body: RequestEmailOtpSchema } },
-    async (request, reply) => {
+  const handleRequestEmailOtp = async (
+    request: { body: RequestEmailOtpInput; ip: string },
+    reply: import('fastify').FastifyReply
+  ) => {
+    try {
       const email = request.body.email.trim().toLowerCase();
       const ipKey = hashIpAddress(request.ip) || 'unknown';
 
@@ -275,11 +276,14 @@ export async function registerAuthRoutes(app: FastifyInstance) {
         consumeRateLimit({ redis: app.redis, key: `otp_req_mail:${email}`, max: 5, windowSeconds: 900 }),
       ]);
       if (!ipRate.allowed || !emailRate.allowed) {
+        const retrySec = Math.max(ipRate.retryAfterSeconds, emailRate.retryAfterSeconds);
+        const retryText =
+          retrySec <= 60 ? 'in 1 minute' : `in ${Math.ceil(retrySec / 60)} minutes`;
         return reply.status(429).send({
           success: false,
           error: {
             code: 'OTP_RATE_LIMITED',
-            message: 'Too many OTP requests. Please wait a few minutes and try again.',
+            message: `Too many OTP requests — try again ${retryText}.`,
           },
         });
       }
@@ -293,7 +297,7 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           success: false,
           error: {
             code: turnstile.code || 'TURNSTILE_FAILED',
-            message: turnstile.message || 'Please complete Cloudflare human verification first.',
+            message: turnstile.message || 'Turnstile verification expired — please check the box again.',
           },
         });
       }
@@ -330,7 +334,56 @@ export async function registerAuthRoutes(app: FastifyInstance) {
           expiresInSeconds: OTP_TTL_MINUTES * 60,
         },
       };
+    } catch (err) {
+      if (err instanceof EmailDeliveryError) {
+        console.error('[OTP_SEND_ERROR]', err.code, err.message, err.providerDetail ?? '');
+        logger.error(
+          { err, code: err.code, detail: err.providerDetail },
+          '[OTP_SEND_ERROR] Email delivery failed'
+        );
+        return reply.status(err.statusCode).send({
+          success: false,
+          error: {
+            code: err.code,
+            message: err.userMessage,
+          },
+        });
+      }
+
+      console.error('[OTP_SEND_ERROR]', err);
+      logger.error({ err }, '[OTP_SEND_ERROR] Unhandled failure requesting Mail ID OTP');
+
+      const prismaCode = (err as { code?: string })?.code;
+      if (prismaCode === 'P2021') {
+        return reply.status(503).send({
+          success: false,
+          error: {
+            code: 'DATABASE_MIGRATION_PENDING',
+            message: 'Database tables are updating. Please retry in a moment.',
+          },
+        });
+      }
+
+      return reply.status(500).send({
+        success: false,
+        error: {
+          code: 'OTP_SEND_FAILED',
+          message: 'Unable to send verification code right now. Please try again shortly.',
+        },
+      });
     }
+  };
+
+  app.post<{ Body: RequestEmailOtpInput }>(
+    '/api/auth/email/request-otp',
+    { schema: { body: RequestEmailOtpSchema } },
+    handleRequestEmailOtp
+  );
+
+  app.post<{ Body: RequestEmailOtpInput }>(
+    '/api/auth/email/send-otp',
+    { schema: { body: RequestEmailOtpSchema } },
+    handleRequestEmailOtp
   );
 
   // Step 2 of Mail ID Login: Verify 6-digit OTP -> restore Plus account OR upgrade guest session seamlessly
@@ -338,182 +391,194 @@ export async function registerAuthRoutes(app: FastifyInstance) {
     '/api/auth/email/verify-otp',
     { schema: { body: VerifyEmailOtpSchema } },
     async (request, reply) => {
-      const email = request.body.email.trim().toLowerCase();
-      const code = request.body.code.trim();
-      const ipKey = hashIpAddress(request.ip) || 'unknown';
+      try {
+        const email = request.body.email.trim().toLowerCase();
+        const code = request.body.code.trim();
+        const ipKey = hashIpAddress(request.ip) || 'unknown';
 
-      const attemptRate = await consumeRateLimit({
-        redis: app.redis,
-        key: `otp_verify:${email}:${ipKey}`,
-        max: 10,
-        windowSeconds: 900,
-      });
-      if (!attemptRate.allowed) {
-        return reply.status(429).send({
-          success: false,
-          error: {
-            code: 'OTP_RATE_LIMITED',
-            message: 'Too many verification attempts. Please request a fresh 6-digit code.',
-          },
+        const attemptRate = await consumeRateLimit({
+          redis: app.redis,
+          key: `otp_verify:${email}:${ipKey}`,
+          max: 10,
+          windowSeconds: 900,
         });
-      }
+        if (!attemptRate.allowed) {
+          return reply.status(429).send({
+            success: false,
+            error: {
+              code: 'OTP_RATE_LIMITED',
+              message: 'Too many OTP verification attempts — try again in a few minutes.',
+            },
+          });
+        }
 
-      const otpRecord = await app.prisma.emailOtp.findFirst({
-        where: {
-          email,
-          consumedAt: null,
-          expiresAt: { gt: new Date() },
-        },
-        orderBy: { createdAt: 'desc' },
-      });
-
-      if (!otpRecord) {
-        return reply.status(400).send({
-          success: false,
-          error: {
-            code: 'INVALID_OR_EXPIRED_OTP',
-            message: 'Your 6-digit code is expired or missing. Please request a new code.',
+        const otpRecord = await app.prisma.emailOtp.findFirst({
+          where: {
+            email,
+            consumedAt: null,
+            expiresAt: { gt: new Date() },
           },
+          orderBy: { createdAt: 'desc' },
         });
-      }
 
-      if (otpRecord.attempts >= OTP_MAX_ATTEMPTS) {
+        if (!otpRecord) {
+          return reply.status(400).send({
+            success: false,
+            error: {
+              code: 'INVALID_OR_EXPIRED_OTP',
+              message: 'Your 6-digit code is expired or missing. Please request a new code.',
+            },
+          });
+        }
+
+        if (otpRecord.attempts >= OTP_MAX_ATTEMPTS) {
+          await app.prisma.emailOtp.update({
+            where: { id: otpRecord.id },
+            data: { consumedAt: new Date() },
+          });
+          return reply.status(429).send({
+            success: false,
+            error: {
+              code: 'OTP_ATTEMPTS_EXCEEDED',
+              message: 'Maximum OTP attempts exceeded. Please request a new 6-digit code.',
+            },
+          });
+        }
+
+        const expectedBuf = Buffer.from(otpRecord.codeHash, 'utf8');
+        const providedBuf = Buffer.from(hashOtpCode(email, code), 'utf8');
+        const matches =
+          expectedBuf.length === providedBuf.length && crypto.timingSafeEqual(expectedBuf, providedBuf);
+
+        if (!matches) {
+          await app.prisma.emailOtp.update({
+            where: { id: otpRecord.id },
+            data: { attempts: { increment: 1 } },
+          });
+          return reply.status(400).send({
+            success: false,
+            error: {
+              code: 'INVALID_OTP',
+              message: 'Incorrect 6-digit code. Please check your inbox and retry.',
+            },
+          });
+        }
+
         await app.prisma.emailOtp.update({
           where: { id: otpRecord.id },
           data: { consumedAt: new Date() },
         });
-        return reply.status(429).send({
-          success: false,
-          error: {
-            code: 'OTP_ATTEMPTS_EXCEEDED',
-            message: 'Maximum OTP attempts exceeded. Please request a new 6-digit code.',
-          },
-        });
-      }
 
-      const expectedBuf = Buffer.from(otpRecord.codeHash, 'utf8');
-      const providedBuf = Buffer.from(hashOtpCode(email, code), 'utf8');
-      const matches =
-        expectedBuf.length === providedBuf.length && crypto.timingSafeEqual(expectedBuf, providedBuf);
+        const safeDisplayName = request.body.displayName
+          ? sanitizeDisplayName(request.body.displayName)
+          : undefined;
 
-      if (!matches) {
-        await app.prisma.emailOtp.update({
-          where: { id: otpRecord.id },
-          data: { attempts: { increment: 1 } },
-        });
-        return reply.status(400).send({
-          success: false,
-          error: {
-            code: 'INVALID_OTP',
-            message: 'Incorrect 6-digit code. Please check your inbox and retry.',
-          },
-        });
-      }
+        let user = await app.prisma.user.findUnique({ where: { email } });
 
-      await app.prisma.emailOtp.update({
-        where: { id: otpRecord.id },
-        data: { consumedAt: new Date() },
-      });
-
-      const safeDisplayName = request.body.displayName
-        ? sanitizeDisplayName(request.body.displayName)
-        : undefined;
-
-      let user = await app.prisma.user.findUnique({ where: { email } });
-
-      if (user) {
-        if (!user.isActive || user.isSuspended) {
-          return reply.status(403).send({
-            success: false,
-            error: { code: 'ACCOUNT_DISABLED', message: 'Account is disabled or suspended' },
+        if (user) {
+          if (!user.isActive || user.isSuspended) {
+            return reply.status(403).send({
+              success: false,
+              error: { code: 'ACCOUNT_DISABLED', message: 'Account is disabled or suspended' },
+            });
+          }
+          user = await app.prisma.user.update({
+            where: { id: user.id },
+            data: {
+              emailVerifiedAt: user.emailVerifiedAt ?? new Date(),
+              isAdult: true,
+              onboardingCompleted: true,
+              termsAcceptedAt: user.termsAcceptedAt ?? new Date(),
+              displayName: safeDisplayName || user.displayName,
+              country: request.body.country ?? user.country,
+              status: UserStatus.ONLINE,
+              lastActiveAt: new Date(),
+            },
           });
-        }
-        user = await app.prisma.user.update({
-          where: { id: user.id },
-          data: {
-            emailVerifiedAt: user.emailVerifiedAt ?? new Date(),
-            isAdult: true,
-            onboardingCompleted: true,
-            termsAcceptedAt: user.termsAcceptedAt ?? new Date(),
-            displayName: safeDisplayName || user.displayName,
-            country: request.body.country ?? user.country,
-            status: UserStatus.ONLINE,
-            lastActiveAt: new Date(),
-          },
-        });
-      } else {
-        // Seamlessly upgrade verified guest account in-place if Bearer token exists
-        const existingToken = extractAccessToken(request);
-        if (existingToken) {
-          try {
-            const decoded = jwt.verify(existingToken, config.JWT_SECRET) as { sub: string };
-            const guestUser = await app.prisma.user.findUnique({ where: { id: decoded.sub } });
-            if (
-              guestUser &&
-              guestUser.username.startsWith('guest_') &&
-              guestUser.isActive &&
-              !guestUser.isSuspended
-            ) {
-              user = await app.prisma.user.update({
-                where: { id: guestUser.id },
-                data: {
-                  email,
-                  username: generateUsernameFromEmail(email),
-                  emailVerifiedAt: new Date(),
-                  displayName:
-                    safeDisplayName ||
-                    (guestUser.displayName && guestUser.displayName !== 'Stranger'
-                      ? guestUser.displayName
-                      : email.split('@')[0].slice(0, 24)),
-                  isAdult: true,
-                  onboardingCompleted: true,
-                  termsAcceptedAt: guestUser.termsAcceptedAt ?? new Date(),
-                  country: request.body.country ?? guestUser.country,
-                  language: request.body.language || guestUser.language,
-                  status: UserStatus.ONLINE,
-                  lastActiveAt: new Date(),
-                },
-              });
+        } else {
+          // Seamlessly upgrade verified guest account in-place if Bearer token exists
+          const existingToken = extractAccessToken(request);
+          if (existingToken) {
+            try {
+              const decoded = jwt.verify(existingToken, config.JWT_SECRET) as { sub: string };
+              const guestUser = await app.prisma.user.findUnique({ where: { id: decoded.sub } });
+              if (
+                guestUser &&
+                guestUser.username.startsWith('guest_') &&
+                guestUser.isActive &&
+                !guestUser.isSuspended
+              ) {
+                user = await app.prisma.user.update({
+                  where: { id: guestUser.id },
+                  data: {
+                    email,
+                    username: generateUsernameFromEmail(email),
+                    emailVerifiedAt: new Date(),
+                    displayName:
+                      safeDisplayName ||
+                      (guestUser.displayName && guestUser.displayName !== 'Stranger'
+                        ? guestUser.displayName
+                        : email.split('@')[0].slice(0, 24)),
+                    isAdult: true,
+                    onboardingCompleted: true,
+                    termsAcceptedAt: guestUser.termsAcceptedAt ?? new Date(),
+                    country: request.body.country ?? guestUser.country,
+                    language: request.body.language || guestUser.language,
+                    status: UserStatus.ONLINE,
+                    lastActiveAt: new Date(),
+                  },
+                });
+              }
+            } catch {
+              user = null;
             }
-          } catch {
-            user = null;
+          }
+
+          if (!user) {
+            user = await app.prisma.user.create({
+              data: {
+                email,
+                username: generateUsernameFromEmail(email),
+                emailVerifiedAt: new Date(),
+                displayName: safeDisplayName || email.split('@')[0].slice(0, 24),
+                isAdult: true,
+                onboardingCompleted: true,
+                termsAcceptedAt: new Date(),
+                country: request.body.country ?? null,
+                language: request.body.language || 'en',
+                status: UserStatus.ONLINE,
+              },
+            });
           }
         }
 
-        if (!user) {
-          user = await app.prisma.user.create({
-            data: {
-              email,
-              username: generateUsernameFromEmail(email),
-              emailVerifiedAt: new Date(),
-              displayName: safeDisplayName || email.split('@')[0].slice(0, 24),
-              isAdult: true,
-              onboardingCompleted: true,
-              termsAcceptedAt: new Date(),
-              country: request.body.country ?? null,
-              language: request.body.language || 'en',
-              status: UserStatus.ONLINE,
+        const tokens = await issueSessionTokens(user, app.prisma);
+        setAuthCookies(reply, tokens);
+        const membershipStatus = await getMembershipStatusForUser(app.prisma, user.id);
+
+        logger.info({ userId: user.id }, 'Mail ID OTP verification succeeded');
+        return {
+          success: true,
+          data: {
+            user: serializeAuthUser(user, membershipStatus),
+            tokens: {
+              accessToken: tokens.accessToken,
+              refreshToken: tokens.refreshToken,
+              expiresIn: config.JWT_ACCESS_EXPIRY,
             },
-          });
-        }
-      }
-
-      const tokens = await issueSessionTokens(user, app.prisma);
-      setAuthCookies(reply, tokens);
-      const membershipStatus = await getMembershipStatusForUser(app.prisma, user.id);
-
-      logger.info({ userId: user.id }, 'Mail ID OTP verification succeeded');
-      return {
-        success: true,
-        data: {
-          user: serializeAuthUser(user, membershipStatus),
-          tokens: {
-            accessToken: tokens.accessToken,
-            refreshToken: tokens.refreshToken,
-            expiresIn: config.JWT_ACCESS_EXPIRY,
           },
-        },
-      };
+        };
+      } catch (err) {
+        console.error('[OTP_VERIFY_ERROR]', err);
+        logger.error({ err }, '[OTP_VERIFY_ERROR] Unhandled failure verifying Mail ID OTP');
+        return reply.status(500).send({
+          success: false,
+          error: {
+            code: 'OTP_VERIFY_FAILED',
+            message: 'Unable to complete verification right now. Please try again.',
+          },
+        });
+      }
     }
   );
 

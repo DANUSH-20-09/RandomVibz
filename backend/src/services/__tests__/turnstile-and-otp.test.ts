@@ -5,6 +5,7 @@ import { consumeRateLimit } from '../../utils/rate-limiter.js';
 import { activateMembershipFromVerifiedPayment, syncMembershipExpiration } from '../payment.service.js';
 import { moderateChatMessage } from '../moderation.js';
 import { TurnCredentialService } from '../turn.js';
+import { EmailDeliveryError, parseEmailFromAddress, sendOtpEmail } from '../../lib/email.js';
 import { checkOriginAllowed, config } from '../../config.js';
 
 describe('Cloudflare Turnstile, Rate Limiter, and Idempotent Plus Activation', () => {
@@ -196,5 +197,69 @@ describe('Cloudflare Turnstile, Rate Limiter, and Idempotent Plus Activation', (
     expect(moderateChatMessage('Telugu songs rock').allowed).toBe(true);
     expect(moderateChatMessage('I will kill you').allowed).toBe(false);
     expect(moderateChatMessage('send nudes').allowed).toBe(false);
+  });
+
+  it('delivers OTP via Resend or Brevo HTTPS APIs and raises structured EmailDeliveryError on misconfiguration', async () => {
+    expect(parseEmailFromAddress('RandomVibz <noreply@randomvibz.com>')).toEqual({
+      name: 'RandomVibz',
+      email: 'noreply@randomvibz.com',
+    });
+
+    const mutableCfg = config as {
+      NODE_ENV: string;
+      RESEND_API_KEY?: string;
+      BREVO_API_KEY?: string;
+      EMAIL_FROM: string;
+    };
+    const origResend = mutableCfg.RESEND_API_KEY;
+    const origBrevo = mutableCfg.BREVO_API_KEY;
+    const origFrom = mutableCfg.EMAIL_FROM;
+
+    try {
+      mutableCfg.NODE_ENV = 'production';
+      mutableCfg.RESEND_API_KEY = undefined;
+      mutableCfg.BREVO_API_KEY = undefined;
+
+      await expect(sendOtpEmail({ to: 'u@example.com', code: '123456', expiresInMinutes: 10 })).rejects.toMatchObject({
+        name: 'EmailDeliveryError',
+        statusCode: 503,
+        code: 'EMAIL_SERVICE_NOT_CONFIGURED',
+      });
+
+      mutableCfg.BREVO_API_KEY = 'xkeysib-test';
+      mutableCfg.EMAIL_FROM = 'RandomVibz <noreply@randomvibz.com>';
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ messageId: 'brevo-1' }),
+      } as Response);
+
+      const brevoRes = await sendOtpEmail({ to: 'u@example.com', code: '654321', expiresInMinutes: 10 });
+      expect(brevoRes.provider).toBe('brevo');
+      expect(fetchSpy).toHaveBeenCalledWith(
+        'https://api.brevo.com/v3/smtp/email',
+        expect.objectContaining({ method: 'POST' })
+      );
+
+      mutableCfg.RESEND_API_KEY = 're_test_123';
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        text: async () => '{"message":"The randomvibz.com domain is not verified."}',
+      } as Response);
+
+      let caught: unknown = null;
+      try {
+        await sendOtpEmail({ to: 'u@example.com', code: '111222', expiresInMinutes: 10 });
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught).toBeInstanceOf(EmailDeliveryError);
+      expect((caught as EmailDeliveryError).code).toBe('EMAIL_PROVIDER_CONFIG_ERROR');
+      expect((caught as EmailDeliveryError).statusCode).toBe(502);
+    } finally {
+      mutableCfg.RESEND_API_KEY = origResend;
+      mutableCfg.BREVO_API_KEY = origBrevo;
+      mutableCfg.EMAIL_FROM = origFrom;
+    }
   });
 });

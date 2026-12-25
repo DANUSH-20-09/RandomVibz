@@ -32,8 +32,9 @@ const envSchema = z.object({
   // Cloudflare Turnstile (human verification for guest & OTP flows)
   CLOUDFLARE_TURNSTILE_SECRET_KEY: z.string().optional(),
 
-  // Email delivery (Resend primary, SMTP fallback)
+  // Email delivery (Resend or Brevo HTTPS API, plus SMTP fallback)
   RESEND_API_KEY: z.string().optional(),
+  BREVO_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().default('RandomVibz <noreply@randomvibz.com>'),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().default(587),
@@ -98,6 +99,7 @@ const testConfig = {
   GOOGLE_CLIENT_SECRET: 'test-client-secret',
   CLOUDFLARE_TURNSTILE_SECRET_KEY: undefined,
   RESEND_API_KEY: undefined,
+  BREVO_API_KEY: undefined,
   EMAIL_FROM: 'RandomVibz <noreply@randomvibz.com>',
   SMTP_HOST: undefined,
   SMTP_PORT: 587,

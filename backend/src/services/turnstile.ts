@@ -94,7 +94,7 @@ export async function verifyTurnstileToken(params: {
       return {
         success: false,
         code: 'TURNSTILE_FAILED',
-        message: 'Human verification expired or failed. Please try again.',
+        message: 'Turnstile verification expired — please check the box again.',
       };
     }
 
