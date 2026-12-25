@@ -79,7 +79,12 @@ describe('TurnCredentialService', () => {
       const iceServers = FreshTurn.toIceServers(creds);
       expect(iceServers).toHaveLength(2);
       expect(iceServers[0]).toEqual({
-        urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'],
+        urls: [
+          'stun:stun.l.google.com:19302',
+          'stun:stun1.l.google.com:19302',
+          'stun:stun2.l.google.com:19302',
+          'stun:stun.cloudflare.com:3478',
+        ],
       });
       expect(iceServers[1]).toEqual({
         urls: ['turn:relay.metered.ca:80', 'turns:relay.metered.ca:443?transport=tcp'],

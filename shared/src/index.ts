@@ -240,6 +240,16 @@ export const UpdateMembershipConfigSchema = z.object({
   girlsOnlyEnabled: z.boolean().optional(),
 });
 
+export const VisionGenderSchema = z.enum(['female', 'male', 'unknown']);
+export type VisionGender = z.infer<typeof VisionGenderSchema>;
+
+export const ClientVisionStateSchema = z.object({
+  faceVisible: z.boolean(),
+  estimatedGender: VisionGenderSchema.default('unknown'),
+  confidence: z.number().min(0).max(1).default(0),
+});
+export type ClientVisionState = z.infer<typeof ClientVisionStateSchema>;
+
 export const MatchPreferencesSchema = z.object({
   country: z.string().length(2).optional(),
   language: z.string().min(2).max(5).optional(),
@@ -327,6 +337,14 @@ export const JoinTextQueueMessage = z.object({
 export const JoinVideoQueueMessage = z.object({
   type: z.literal('JOIN_VIDEO_QUEUE'),
   preferences: MatchPreferencesSchema.optional(),
+  vision: ClientVisionStateSchema.optional(),
+});
+
+export const UpdateVisionStateMessage = z.object({
+  type: z.literal('UPDATE_VISION_STATE'),
+  faceVisible: z.boolean(),
+  estimatedGender: VisionGenderSchema.default('unknown'),
+  confidence: z.number().min(0).max(1).default(0),
 });
 
 export const LeaveQueueMessage = z.object({
@@ -343,6 +361,7 @@ export const NextUserMessage = z.object({
   type: z.literal('NEXT_USER'),
   sessionId: z.string(),
   preferences: MatchPreferencesSchema.optional(),
+  vision: ClientVisionStateSchema.optional(),
 });
 
 export const EndSessionMessage = z.object({
@@ -398,6 +417,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
   AuthMessage,
   JoinTextQueueMessage,
   JoinVideoQueueMessage,
+  UpdateVisionStateMessage,
   LeaveQueueMessage,
   TextMessageMessage,
   NextUserMessage,
@@ -429,6 +449,8 @@ export const MatchFoundMessage = z.object({
     displayName: z.string().nullable().optional(),
     avatarUrl: z.string().nullable(),
     country: z.string().nullable(),
+    countryName: z.string().nullable().optional(),
+    flag: z.string().nullable().optional(),
     language: z.string(),
     premiumBadge: z.boolean().optional(),
   }),

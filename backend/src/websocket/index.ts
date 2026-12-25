@@ -10,12 +10,21 @@ import {
   UserStatus,
   MatchPreferences,
   ReportReason,
+  type ClientVisionState,
 } from '@randomvibz/shared';
 import { SessionStatus, SignalType, UserRole } from '@prisma/client';
 import { config, isOriginAllowed } from '../config.js';
 import { MatchingService } from '../services/matching.js';
 import { PubSubService, PUBSUB_CHANNELS } from '../services/pubsub.js';
-import { evaluateReportThreshold, hashIpAddress, sanitizeChatText } from '../services/moderation.js';
+import {
+  evaluateReportThreshold,
+  hashIpAddress,
+  isUserTempBanned,
+  moderateChatMessage,
+  recordModerationStrike,
+  sanitizeChatText,
+} from '../services/moderation.js';
+import { resolveGeoFromRequest } from '../services/geo.service.js';
 import { generateAccessToken } from '../services/auth-tokens.js';
 import { consumeRateLimit } from '../utils/rate-limiter.js';
 import { logger } from '../utils/logger.js';
@@ -27,6 +36,9 @@ interface AuthenticatedWebSocket extends WebSocket {
   activeMode?: 'text' | 'video';
   presenceId?: string;
   clientIpHash?: string;
+  approxCountry?: string;
+  visionState?: ClientVisionState;
+  visionCommittedInCall?: boolean;
   isTransitioning?: boolean;
   matchRetryTimer?: ReturnType<typeof setInterval>;
   messageTimestamps?: number[];
@@ -34,6 +46,7 @@ interface AuthenticatedWebSocket extends WebSocket {
 
 interface SavedQueuePref {
   preferences: MatchPreferences;
+  vision?: ClientVisionState;
   isVideo: boolean;
 }
 
@@ -65,7 +78,7 @@ async function requeuePartnerAutomatically(
       preferences: {},
       isVideo: ws.activeMode === 'video',
     };
-    const sanitized = await matchingService.joinQueue(userId, pref.preferences, pref.isVideo);
+    const sanitized = await matchingService.joinQueue(userId, pref.preferences, pref.isVideo, pref.vision ?? ws.visionState);
     if (ws.readyState !== WebSocket.OPEN) {
       await matchingService.leaveQueue(userId);
       return;
@@ -495,9 +508,21 @@ export function setupWebSocket(app: FastifyInstance) {
         connection.clientIpHash = hashIpAddress(request.ip) ?? undefined;
         activeConnections.set(user.id, connection);
 
+        // Derive approximate country server-side from IP without ever exposing the IP address
+        const approxGeo = await resolveGeoFromRequest(request).catch(() => null);
+        if (approxGeo?.countryCode) {
+          connection.approxCountry = approxGeo.countryCode;
+        }
+
         await fastify.prisma.user.update({
           where: { id: user.id },
-          data: { status: UserStatus.ONLINE, lastActiveAt: new Date() },
+          data: {
+            status: UserStatus.ONLINE,
+            lastActiveAt: new Date(),
+            ...(approxGeo?.countryCode && user.email.endsWith('@guest.randomvibz.local')
+              ? { country: approxGeo.countryCode }
+              : {}),
+          },
         });
 
         if (isClosed) return;
@@ -592,12 +617,64 @@ async function handleMessage(
     }
 
     case 'JOIN_TEXT_QUEUE':
-      await handleJoinQueue(ws, message.preferences, false, fastify, matchingService, savedPreferences, activeConnections, pubsub);
+      await handleJoinQueue(ws, message.preferences, false, undefined, fastify, matchingService, savedPreferences, activeConnections, pubsub);
       break;
 
     case 'JOIN_VIDEO_QUEUE':
-      await handleJoinQueue(ws, message.preferences, true, fastify, matchingService, savedPreferences, activeConnections, pubsub);
+      await handleJoinQueue(ws, message.preferences, true, message.vision, fastify, matchingService, savedPreferences, activeConnections, pubsub);
       break;
+
+    case 'UPDATE_VISION_STATE': {
+      const userId = ws.userId;
+      if (!userId) break;
+      const visionRate = await consumeRateLimit({
+        redis: fastify.redis,
+        key: `ws_vision:${userId}`,
+        max: 20,
+        windowSeconds: 60,
+      });
+      if (!visionRate.allowed) {
+        send(ws, {
+          type: 'ERROR',
+          code: 'RATE_LIMITED',
+          message: 'Too many camera verification updates.',
+        });
+        break;
+      }
+
+      // Reject impossible gender classification flips while an active session is already in progress
+      if (
+        ws.activeSessionId &&
+        ws.visionCommittedInCall &&
+        ws.visionState &&
+        ws.visionState.estimatedGender !== 'unknown' &&
+        message.estimatedGender !== 'unknown' &&
+        message.estimatedGender !== ws.visionState.estimatedGender
+      ) {
+        send(ws, {
+          type: 'ERROR',
+          code: 'INVALID_VISION_TOGGLE',
+          message: 'Classification cannot be toggled mid-call.',
+        });
+        break;
+      }
+
+      const nextVision: ClientVisionState = {
+        faceVisible: message.faceVisible,
+        estimatedGender: message.estimatedGender,
+        confidence: message.confidence,
+      };
+      ws.visionState = nextVision;
+      if (ws.activeSessionId && nextVision.estimatedGender !== 'unknown') {
+        ws.visionCommittedInCall = true;
+      }
+      const saved = savedPreferences.get(userId);
+      if (saved) {
+        saved.vision = nextVision;
+      }
+      await matchingService.updateQueueVisionState(userId, nextVision);
+      break;
+    }
 
     case 'LEAVE_QUEUE':
       clearMatchRetryTimer(ws);
@@ -622,6 +699,7 @@ async function handleMessage(
         ws,
         message.sessionId,
         message.preferences,
+        message.vision,
         fastify,
         matchingService,
         savedPreferences,
@@ -634,6 +712,7 @@ async function handleMessage(
       clearMatchRetryTimer(ws);
       const targetSession = ws.activeSessionId || message.sessionId;
       ws.activeSessionId = undefined;
+      ws.visionCommittedInCall = false;
       await matchingService.leaveQueue(ws.userId!);
       if (targetSession) {
         await endSessionAndNotify(targetSession, ws.userId!, 'ended', fastify, matchingService, pubsub);
@@ -647,7 +726,7 @@ async function handleMessage(
       break;
 
     case 'REPORT_USER':
-      await handleReportUser(ws, message, fastify, matchingService, pubsub);
+      await handleReportUser(ws, message, fastify, matchingService, activeConnections, pubsub);
       break;
 
     case 'BLOCK_USER':
@@ -668,6 +747,7 @@ async function handleJoinQueue(
   ws: AuthenticatedWebSocket,
   preferences: MatchPreferences | undefined,
   isVideo: boolean,
+  vision: ClientVisionState | undefined,
   fastify: FastifyInstance,
   matchingService: MatchingService,
   savedPreferences: Map<string, SavedQueuePref>,
@@ -675,6 +755,29 @@ async function handleJoinQueue(
   pubsub: PubSubService
 ) {
   const userId = ws.userId!;
+
+  if (await isUserTempBanned(fastify.redis, userId, ws.clientIpHash)) {
+    send(ws, {
+      type: 'ERROR',
+      code: 'USER_TEMP_BANNED',
+      message: 'Your access is temporarily restricted due to community safety reports.',
+    });
+    return;
+  }
+
+  const effectiveVision = vision ?? ws.visionState;
+  if (isVideo && (!effectiveVision || effectiveVision.faceVisible !== true)) {
+    send(ws, {
+      type: 'ERROR',
+      code: 'NO_FACE_VISIBLE',
+      message: "We can't see your face. Face the camera in good light before starting video chat.",
+    });
+    return;
+  }
+
+  if (effectiveVision) {
+    ws.visionState = effectiveVision;
+  }
 
   const queueRate = await consumeRateLimit({
     redis: fastify.redis,
@@ -700,9 +803,10 @@ async function handleJoinQueue(
     }
 
     clearMatchRetryTimer(ws);
-    const sanitized = await matchingService.joinQueue(userId, preferences || {}, isVideo);
-    savedPreferences.set(userId, { preferences: sanitized, isVideo });
+    const sanitized = await matchingService.joinQueue(userId, preferences || {}, isVideo, effectiveVision);
+    savedPreferences.set(userId, { preferences: sanitized, vision: effectiveVision, isVideo });
     ws.activeMode = isVideo ? 'video' : 'text';
+    ws.visionCommittedInCall = false;
 
     send(ws, {
       type: 'QUEUE_JOINED',
@@ -903,6 +1007,24 @@ async function handleTextMessage(
   const trimmed = sanitizeChatText(message.content);
   if (!trimmed) return;
 
+  const modDecision = moderateChatMessage(trimmed);
+  if (!modDecision.allowed) {
+    const strikeResult = await recordModerationStrike(
+      fastify.redis,
+      userId,
+      ws.clientIpHash,
+      modDecision.severity ?? 'warning'
+    );
+    send(ws, {
+      type: 'ERROR',
+      code: strikeResult.tempBanned ? 'USER_TEMP_BANNED' : 'CHAT_MODERATION_WARNING',
+      message:
+        modDecision.reason ||
+        'Message violates RandomVibz Community Rules (no hate speech, harassment, or explicit solicitation).',
+    });
+    return;
+  }
+
   // Check active TextSession first, then active VideoSession (supports side-by-side chat during video calls)
   const textSession = await fastify.prisma.textSession.findUnique({
     where: { id: message.sessionId },
@@ -979,6 +1101,7 @@ async function handleNextUser(
   ws: AuthenticatedWebSocket,
   sessionId: string,
   nextPreferences: MatchPreferences | undefined,
+  nextVision: ClientVisionState | undefined,
   fastify: FastifyInstance,
   matchingService: MatchingService,
   savedPreferences: Map<string, SavedQueuePref>,
@@ -994,11 +1117,16 @@ async function handleNextUser(
   const targetSession = ws.activeSessionId || sessionId;
   // Clear synchronously before async DB/Redis work so stale signals/disconnects for targetSession drop immediately
   ws.activeSessionId = undefined;
+  ws.visionCommittedInCall = false;
 
   const priorPref = savedPreferences.get(userId);
   const currentLang = priorPref?.preferences?.language;
   const resolvedPreferences = nextPreferences ?? priorPref?.preferences ?? {};
   const isVideo = priorPref ? priorPref.isVideo : ws.activeMode === 'video';
+  const effectiveVision = nextVision ?? priorPref?.vision ?? ws.visionState;
+  if (nextVision) {
+    ws.visionState = nextVision;
+  }
 
   let notifyPartnerId: string | null = null;
   try {
@@ -1013,8 +1141,17 @@ async function handleNextUser(
       );
     }
 
-    const sanitized = await matchingService.joinQueue(userId, resolvedPreferences, isVideo);
-    savedPreferences.set(userId, { preferences: sanitized, isVideo });
+    if (isVideo && (!effectiveVision || effectiveVision.faceVisible !== true)) {
+      send(ws, {
+        type: 'ERROR',
+        code: 'NO_FACE_VISIBLE',
+        message: "We can't see your face. Face the camera in good light to continue matching.",
+      });
+      return;
+    }
+
+    const sanitized = await matchingService.joinQueue(userId, resolvedPreferences, isVideo, effectiveVision);
+    savedPreferences.set(userId, { preferences: sanitized, vision: effectiveVision, isVideo });
     ws.activeMode = isVideo ? 'video' : 'text';
     send(ws, {
       type: 'QUEUE_JOINED',
@@ -1190,6 +1327,7 @@ async function handleReportUser(
   message: Extract<ClientMessage, { type: 'REPORT_USER' }>,
   fastify: FastifyInstance,
   matchingService: MatchingService,
+  activeConnections: Map<string, AuthenticatedWebSocket>,
   pubsub: PubSubService
 ) {
   const userId = ws.userId!;
@@ -1213,17 +1351,25 @@ async function handleReportUser(
     return;
   }
 
+  const reportedSocket = activeConnections.get(message.targetId);
+  const reportedIpHash = reportedSocket?.clientIpHash ?? null;
+
   const report = await fastify.prisma.report.create({
     data: {
       reporterId: userId,
       reportedId: message.targetId,
       reason: message.reason as ReportReason,
       description: message.description,
-      ipHash: ws.clientIpHash ?? null,
+      ipHash: reportedIpHash || ws.clientIpHash || null,
     },
   });
 
-  const modResult = await evaluateReportThreshold(fastify.prisma, message.targetId, fastify.redis);
+  const modResult = await evaluateReportThreshold(
+    fastify.prisma,
+    message.targetId,
+    fastify.redis,
+    reportedIpHash
+  );
   if (modResult.autoSuspended) {
     const endedSessionId = await matchingService.blockUser(userId, message.targetId);
     if (endedSessionId) {

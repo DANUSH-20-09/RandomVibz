@@ -7,12 +7,15 @@ import {
   MembershipStatus,
   GenderOption,
 } from '@prisma/client';
-import { MatchPreferences, UserProfile } from '@randomvibz/shared';
+import { MatchPreferences, UserProfile, type ClientVisionState } from '@randomvibz/shared';
 import { isUserTempBanned, sanitizeVibeTag } from './moderation.js';
+import { countryCodeToFlag, getCountryName } from './geo.service.js';
 import { logger } from '../utils/logger.js';
 
 export interface PublicMatchPartner extends UserProfile {
   displayName?: string | null;
+  countryName?: string | null;
+  flag?: string | null;
   premiumBadge?: boolean;
 }
 
@@ -26,6 +29,7 @@ export interface MatchResult {
 interface QueueEntry {
   userId: string;
   preferences: MatchPreferences;
+  vision?: ClientVisionState;
   timestamp: number;
   isVideo: boolean;
 }
@@ -45,6 +49,8 @@ interface VerifiedUserRow {
   onboardingCompleted?: boolean;
   gender?: GenderOption;
   genderConsentAt?: Date | null;
+  isPlus?: boolean;
+  plusExpiresAt?: Date | null;
   isActive: boolean;
   isSuspended: boolean;
   membership?: {
@@ -68,6 +74,7 @@ export class MatchingService {
 
   private static readonly VIBE_RELAX_MS = 8000;
   private static readonly SKIP_COOLDOWN_SECONDS = 120;
+  private static readonly GIRLS_ONLY_MIN_CONFIDENCE = 0.6;
 
   private static normalizeLanguage(lang?: string): string {
     const trimmed = lang?.trim().toLowerCase();
@@ -93,17 +100,24 @@ export class MatchingService {
   }
 
   /**
-   * Checks whether a user row qualifies for verified Girls-Only matching entitlement.
+   * Checks whether a user row qualifies for verified Plus Girls-Only matching filter.
+   * Requires a non-guest account with an active, unexpired Plus membership.
    */
   private async isGirlsOnlyEligible(user: VerifiedUserRow | null): Promise<boolean> {
     if (!user) return false;
     if (user.email?.endsWith('@guest.randomvibz.local')) return false;
-    if (user.gender !== GenderOption.FEMALE || !user.genderConsentAt) return false;
-    if (
-      !user.membership ||
-      user.membership.status !== MembershipStatus.ACTIVE ||
-      user.membership.currentPeriodEnd < new Date()
-    ) {
+
+    const now = new Date();
+    const hasMembershipRecord = Boolean(
+      user.membership &&
+        user.membership.status === MembershipStatus.ACTIVE &&
+        user.membership.currentPeriodEnd >= now
+    );
+    const hasPlusColumn = Boolean(
+      user.isPlus === true && user.plusExpiresAt && user.plusExpiresAt >= now
+    );
+
+    if (!hasMembershipRecord && !hasPlusColumn) {
       return false;
     }
 
@@ -113,6 +127,14 @@ export class MatchingService {
     });
 
     return planConfig ? planConfig.girlsOnlyEnabled : true;
+  }
+
+  private static isFemaleVisionEligible(vision?: ClientVisionState | null): boolean {
+    if (!vision || !vision.faceVisible) return false;
+    return (
+      vision.estimatedGender === 'female' &&
+      vision.confidence >= MatchingService.GIRLS_ONLY_MIN_CONFIDENCE
+    );
   }
 
   /**
@@ -139,12 +161,15 @@ export class MatchingService {
   }
 
   private toPublicPartner(user: VerifiedUserRow, isPremium: boolean): PublicMatchPartner {
+    const visibleCountry = user.showCountry === false ? null : user.country;
     return {
       id: user.id,
       username: user.username,
       displayName: user.displayName ?? null,
       avatarUrl: user.avatarUrl,
-      country: user.showCountry === false ? null : user.country,
+      country: visibleCountry,
+      countryName: visibleCountry ? getCountryName(visibleCountry) : null,
+      flag: visibleCountry ? countryCodeToFlag(visibleCountry) : null,
       language: user.showLanguage === false ? 'hidden' : user.language,
       status: UserStatus.ONLINE,
       premiumBadge: isPremium,
@@ -176,7 +201,8 @@ export class MatchingService {
   async joinQueue(
     userId: string,
     preferences: MatchPreferences,
-    isVideo: boolean
+    isVideo: boolean,
+    vision?: ClientVisionState
   ): Promise<MatchPreferences> {
     const activeKey = `${MatchingService.USER_ACTIVE_PREFIX}:${userId}`;
     const existingSession = await this.redis.get(activeKey);
@@ -220,6 +246,7 @@ export class MatchingService {
     const entry: QueueEntry = {
       userId,
       preferences: sanitizedPrefs,
+      ...(vision ? { vision } : {}),
       timestamp: now,
       isVideo,
     };
@@ -306,12 +333,14 @@ export class MatchingService {
         `${MatchingService.QUEUE_META_PREFIX}:${userId}`
       );
       let callerJoinedAt = Date.now();
+      let callerVision: ClientVisionState | undefined;
       if (callerMetaStr) {
         try {
           const parsedCallerMeta = JSON.parse(callerMetaStr) as QueueEntry;
           if (typeof parsedCallerMeta.timestamp === 'number') {
             callerJoinedAt = parsedCallerMeta.timestamp;
           }
+          callerVision = parsedCallerMeta.vision;
         } catch {
           // Ignore malformed caller metadata
         }
@@ -355,6 +384,7 @@ export class MatchingService {
 
         // Load candidate metadata if present
         let candidatePrefs: MatchPreferences = parsedEntry?.preferences ?? {};
+        let candidateVision: ClientVisionState | undefined = parsedEntry?.vision;
         let candidateJoinedAt = parsedEntry?.timestamp ?? Date.now();
         let hasQueueMetadata = Boolean(parsedEntry);
         if (!parsedEntry) {
@@ -364,6 +394,7 @@ export class MatchingService {
               const meta = JSON.parse(metaStr) as QueueEntry;
               if (meta.isVideo !== isVideo) continue;
               candidatePrefs = meta.preferences ?? {};
+              candidateVision = meta.vision;
               hasQueueMetadata = true;
               if (typeof meta.timestamp === 'number') {
                 candidateJoinedAt = meta.timestamp;
@@ -393,18 +424,36 @@ export class MatchingService {
         }
 
         const partnerPremium = Boolean(
-          partnerRow.membership &&
+          (partnerRow.membership &&
             partnerRow.membership.status === MembershipStatus.ACTIVE &&
-            partnerRow.membership.currentPeriodEnd >= new Date()
+            partnerRow.membership.currentPeriodEnd >= new Date()) ||
+            (partnerRow.isPlus === true && partnerRow.plusExpiresAt && partnerRow.plusExpiresAt >= new Date())
         );
-        const partnerGirlsEligible = await this.isGirlsOnlyEligible(partnerRow);
 
-        // Enforce bidirectional Girls-Only preference verification
-        if (preferences.girlsOnly && (!callerGirlsEligible || !partnerGirlsEligible)) {
-          continue;
+        // Server-side Girls-Only Plus matching rule:
+        // Verified Plus member requesting Girls-Only strictly matches peers whose live client CV
+        // classification is `female` with sufficient confidence (never exposing scores to clients).
+        // Peers with `unknown` remain cleanly eligible in the normal random pool.
+        if (preferences.girlsOnly) {
+          if (!callerGirlsEligible) continue;
+          if (isVideo) {
+            if (!MatchingService.isFemaleVisionEligible(candidateVision)) {
+              continue;
+            }
+          } else if (!(await this.isGirlsOnlyEligible(partnerRow))) {
+            continue;
+          }
         }
-        if (candidatePrefs.girlsOnly && (!partnerGirlsEligible || !callerGirlsEligible)) {
-          continue;
+        if (candidatePrefs.girlsOnly) {
+          const candidateGirlsOk = await this.isGirlsOnlyEligible(partnerRow);
+          if (!candidateGirlsOk) continue;
+          if (isVideo) {
+            if (!MatchingService.isFemaleVisionEligible(callerVision)) {
+              continue;
+            }
+          } else if (!callerGirlsEligible) {
+            continue;
+          }
         }
 
         // Strict language isolation:
@@ -725,6 +774,19 @@ export class MatchingService {
   async isInQueue(userId: string): Promise<boolean> {
     const status = await this.redis.get(`${MatchingService.USER_ACTIVE_PREFIX}:${userId}`);
     return status === 'queued';
+  }
+
+  async updateQueueVisionState(userId: string, vision: ClientVisionState): Promise<void> {
+    const metaKey = `${MatchingService.QUEUE_META_PREFIX}:${userId}`;
+    const raw = await this.redis.get(metaKey);
+    if (!raw) return;
+    try {
+      const entry = JSON.parse(raw) as QueueEntry;
+      entry.vision = vision;
+      await this.redis.set(metaKey, JSON.stringify(entry), 'EX', 300);
+    } catch {
+      // Ignore malformed queue meta
+    }
   }
 
   async getQueueStats(): Promise<Record<string, number>> {

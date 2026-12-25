@@ -34,6 +34,8 @@ interface PartnerInfo {
   username: string;
   displayName?: string | null;
   country: string | null;
+  countryName?: string | null;
+  flag?: string | null;
   language: string;
   premiumBadge?: boolean;
 }
@@ -310,9 +312,12 @@ export function TextChatPage() {
               setMessages([]);
               resetTyping();
               updateChatState('connected');
-              appendSystemMessage(
-                `Stranger connected — chatting with ${msg.partner.displayName || msg.partner.username}. Say hello!`
-              );
+              const locationLabel = msg.partner.countryName
+                ? ` · ${msg.partner.flag ? `${msg.partner.flag} ` : ''}${msg.partner.countryName}`
+                : msg.partner.country
+                  ? ` · ${msg.partner.flag ? `${msg.partner.flag} ` : ''}${msg.partner.country}`
+                  : '';
+              appendSystemMessage(`• You're now chatting with someone new${locationLabel}`);
               break;
             }
 
@@ -393,7 +398,9 @@ export function TextChatPage() {
                 break;
               }
               setWsError(msg.message);
-              if (msg.code === 'SESSION_REPLACED') {
+              if (msg.code === 'CHAT_MODERATION_WARNING') {
+                appendSystemMessage(msg.message);
+              } else if (msg.code === 'SESSION_REPLACED' || msg.code === 'USER_TEMP_BANNED') {
                 updateChatState('idle');
               }
               break;
@@ -680,6 +687,12 @@ export function TextChatPage() {
                 18+
               </span>
               <span>Text-only session &bull; No file uploads &bull; No nudity or harassment</span>
+              {(partner?.countryName || partner?.country) && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/70 dark:bg-slate-800/80 text-ink border border-white/70 dark:border-white/15 text-[11px] font-medium">
+                  {partner.flag ? <span>{partner.flag}</span> : null}
+                  <span>{partner.countryName || partner.country}</span>
+                </span>
+              )}
               {partner?.premiumBadge && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent-100 dark:bg-accent-500/25 text-accent-700 dark:text-accent-200 text-[11px] font-semibold">
                   <Sparkles className="w-3 h-3" /> Plus Member

@@ -3,6 +3,7 @@ import { PaymentProvider, PaymentStatus, MembershipStatus, GenderOption } from '
 import { verifyTurnstileToken } from '../turnstile.js';
 import { consumeRateLimit } from '../../utils/rate-limiter.js';
 import { activateMembershipFromVerifiedPayment, syncMembershipExpiration } from '../payment.service.js';
+import { moderateChatMessage } from '../moderation.js';
 import { TurnCredentialService } from '../turn.js';
 import { checkOriginAllowed, config } from '../../config.js';
 
@@ -190,5 +191,10 @@ describe('Cloudflare Turnstile, Rate Limiter, and Idempotent Plus Activation', (
         { urls: ['turns:standard.relay.metered.ca:443?transport=tcp'], username: 'u', credential: 'p' },
       ])
     ).toBe(true);
+
+    expect(moderateChatMessage('Hello, nice to meet you!').allowed).toBe(true);
+    expect(moderateChatMessage('Telugu songs rock').allowed).toBe(true);
+    expect(moderateChatMessage('I will kill you').allowed).toBe(false);
+    expect(moderateChatMessage('send nudes').allowed).toBe(false);
   });
 });

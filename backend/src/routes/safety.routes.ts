@@ -47,13 +47,14 @@ export async function registerSafetyRoutes(app: FastifyInstance) {
         });
       }
 
+      const targetIpHash = hashIpAddress(request.ip);
       const report = await app.prisma.report.create({
         data: {
           reporterId,
           reportedId: targetId,
           reason,
           description,
-          ipHash: hashIpAddress(request.ip),
+          ipHash: targetIpHash,
         },
       });
 

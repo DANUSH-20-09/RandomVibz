@@ -367,4 +367,96 @@ describe('MatchingService', () => {
     expect(matchWithC?.partnerId).toBe('user-c');
     expect(matchWithC?.sessionId).toBe('vid-s2');
   });
+
+  it('filters Plus Girls-Only to live female CV classifications while keeping unknown eligible in normal random pool', async () => {
+    const kv = new Map<string, string>();
+    const zsets = new Map<string, string[]>();
+
+    mockRedis.get.mockImplementation(async (key: string) => kv.get(key) ?? null);
+    mockRedis.set.mockImplementation(async (key: string, val: string, _ex?: string, _ttl?: number, nx?: string) => {
+      if (nx === 'NX' && kv.has(key)) return null;
+      kv.set(key, val);
+      return 'OK';
+    });
+    mockRedis.del.mockImplementation(async (...keys: string[]) => {
+      for (const k of keys) kv.delete(k);
+      return 1;
+    });
+    mockRedis.zadd.mockImplementation(async (key: string, _score: number, member: string) => {
+      const arr = zsets.get(key) || [];
+      if (!arr.includes(member)) arr.push(member);
+      zsets.set(key, arr);
+      return 1;
+    });
+    mockRedis.zrem.mockImplementation(async (key: string, member: string) => {
+      const arr = zsets.get(key) || [];
+      zsets.set(key, arr.filter((m) => m !== member));
+      return 1;
+    });
+    mockRedis.zrange.mockImplementation(async (key: string) => [...(zsets.get(key) || [])]);
+    mockRedis.smembers.mockResolvedValue([]);
+
+    mockPrisma.membershipConfig.findUnique.mockResolvedValue({ girlsOnlyEnabled: true });
+    mockPrisma.user.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      email: where.id === 'plus-caller' ? 'plus@randomvibz.com' : `guest_${where.id}@guest.randomvibz.local`,
+      username: where.id,
+      displayName: where.id,
+      country: 'IN',
+      language: 'en',
+      isActive: true,
+      isSuspended: false,
+      isAdult: true,
+      allowRandomMatch: true,
+      membership:
+        where.id === 'plus-caller'
+          ? { status: 'ACTIVE', currentPeriodEnd: new Date(Date.now() + 86400_000) }
+          : null,
+    }));
+    mockPrisma.videoSession.create.mockResolvedValue({ id: 'vid-girls-1' });
+    mockPrisma.user.updateMany.mockResolvedValue({ count: 2 });
+
+    await matchingService.joinQueue('plus-caller', { language: 'en', girlsOnly: true }, true, {
+      faceVisible: true,
+      estimatedGender: 'female',
+      confidence: 0.91,
+    });
+    await matchingService.joinQueue('peer-male', { language: 'en' }, true, {
+      faceVisible: true,
+      estimatedGender: 'male',
+      confidence: 0.92,
+    });
+    await matchingService.joinQueue('peer-unknown', { language: 'en' }, true, {
+      faceVisible: true,
+      estimatedGender: 'unknown',
+      confidence: 0.3,
+    });
+
+    // Neither 'male' nor 'unknown' matches a Plus user requesting Girls-Only
+    const noMatchYet = await matchingService.findMatch('plus-caller', { language: 'en', girlsOnly: true }, true);
+    expect(noMatchYet).toBeNull();
+
+    // Normal free user still matches 'unknown' peer in the random pool
+    await matchingService.joinQueue('free-caller', { language: 'en' }, true, {
+      faceVisible: true,
+      estimatedGender: 'male',
+      confidence: 0.85,
+    });
+    mockPrisma.videoSession.create.mockResolvedValueOnce({ id: 'vid-free-1' });
+    const freeMatch = await matchingService.findMatch('free-caller', { language: 'en' }, true);
+    expect(freeMatch?.partnerId).toBe('peer-male');
+
+    // High-confidence female peer enters -> Plus Girls-Only user matches her (without leaking scores)
+    await matchingService.joinQueue('peer-female', { language: 'en' }, true, {
+      faceVisible: true,
+      estimatedGender: 'female',
+      confidence: 0.88,
+    });
+    const girlsMatch = await matchingService.findMatch('plus-caller', { language: 'en', girlsOnly: true }, true);
+    expect(girlsMatch?.partnerId).toBe('peer-female');
+    expect((girlsMatch?.partnerProfile as Record<string, unknown>)?.estimatedGender).toBeUndefined();
+    expect((girlsMatch?.partnerProfile as Record<string, unknown>)?.confidence).toBeUndefined();
+    expect(girlsMatch?.partnerProfile.flag).toBe('🇮🇳');
+    expect(girlsMatch?.partnerProfile.countryName).toBe('India');
+  });
 });

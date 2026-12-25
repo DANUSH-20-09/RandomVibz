@@ -14,6 +14,7 @@
   "dependencies": {
     "@randomvibz/shared": "^0.0.1",
     "@tanstack/react-query": "^5.20.0",
+    "@vladmandic/human": "^3.3.6",
     "framer-motion": "^15.0.3",
     "lucide-react": "^1.94.0",
     "react": "^18.2.0",

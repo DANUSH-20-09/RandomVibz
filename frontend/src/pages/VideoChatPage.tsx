@@ -21,10 +21,10 @@ import {
   SlidersHorizontal,
   ShieldAlert,
   Loader2,
-  Radio,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useWebRTC } from '../hooks/useWebRTC';
+import { useFacePresence } from '../hooks/useFacePresence';
 import { useTypingIndicator } from '../hooks/useTypingIndicator';
 import { connectChatWebSocketWithGuestFallback } from '../utils/wsClient';
 import { setStoredAccessToken } from '../utils/api';
@@ -33,7 +33,7 @@ import { TypingIndicator } from '../components/TypingIndicator';
 import { BrandMark } from '../components/BrandLogo';
 import { TurnstileWidget } from '../components/TurnstileWidget';
 import { PageTransition, cn } from '../components/ui';
-import type { ServerMessage } from '@randomvibz/shared';
+import type { ClientVisionState, ServerMessage } from '@randomvibz/shared';
 
 type CallState =
   | 'idle'
@@ -49,6 +49,8 @@ interface PartnerInfo {
   username: string;
   displayName?: string | null;
   country: string | null;
+  countryName?: string | null;
+  flag?: string | null;
   language: string;
   premiumBadge?: boolean;
 }
@@ -157,12 +159,8 @@ export function VideoChatPage() {
 
   const handleWebRtcConnected = useCallback(() => {
     updateCallState('connected');
-    const sid = sessionIdRef.current;
-    if (sid && connectedBannerSessionRef.current !== sid) {
-      connectedBannerSessionRef.current = sid;
-      appendSystemMessage('Stranger connected — live video and audio are active.');
-    }
-  }, [appendSystemMessage, updateCallState]);
+    connectedBannerSessionRef.current = sessionIdRef.current ?? connectedBannerSessionRef.current;
+  }, [updateCallState]);
 
   const handleWebRtcReconnecting = useCallback(() => {
     updateCallState('reconnecting');
@@ -220,6 +218,15 @@ export function VideoChatPage() {
   const languageRef = useRef(language);
   const interestsRef = useRef(interests);
   const girlsOnlyRef = useRef(girlsOnly);
+  const lastEscAtRef = useRef(0);
+  const visionRef = useRef<ClientVisionState>({
+    faceVisible: false,
+    estimatedGender: 'unknown',
+    confidence: 0,
+  });
+  const lastVisionSentRef = useRef<string>('');
+  const lastVisionSentAtRef = useRef<number>(0);
+
   useEffect(() => {
     languageRef.current = language;
   }, [language]);
@@ -257,6 +264,7 @@ export function VideoChatPage() {
         JSON.stringify({
           type: 'JOIN_VIDEO_QUEUE',
           preferences: prefsOverride ?? buildPreferences(),
+          vision: visionRef.current,
         })
       );
     },
@@ -322,6 +330,12 @@ export function VideoChatPage() {
       if (!stream) return;
     }
 
+    // Strict client-side face-presence check before joining live queue
+    if (!visionRef.current.faceVisible) {
+      setWsError("We can't see your face. Face the camera in good light, then press Start.");
+      return;
+    }
+
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       cleanupPeerConnection();
       setPartner(null);
@@ -380,7 +394,7 @@ export function VideoChatPage() {
             case 'MATCH_FOUND': {
               clearNextPending();
               setCallEndedNotice(false);
-              connectedBannerSessionRef.current = null;
+              connectedBannerSessionRef.current = msg.sessionId;
               hasActiveSessionRef.current = true;
               sessionIdRef.current = msg.sessionId;
               setSessionId(msg.sessionId);
@@ -388,9 +402,12 @@ export function VideoChatPage() {
               setMessages([]);
               resetTyping();
               updateCallState('connecting_peer');
-              appendSystemMessage(
-                `Partner found (${msg.partner.displayName || msg.partner.username}) — Connecting...`
-              );
+              const locationSuffix = msg.partner.countryName
+                ? ` · ${msg.partner.flag ? `${msg.partner.flag} ` : ''}${msg.partner.countryName}`
+                : msg.partner.country
+                  ? ` · ${msg.partner.flag ? `${msg.partner.flag} ` : ''}${msg.partner.country}`
+                  : '';
+              appendSystemMessage(`• You're now chatting with someone new${locationSuffix}`);
               await setupPeerConnection(msg.sessionId, Boolean(msg.isInitiator), ws);
               break;
             }
@@ -486,7 +503,14 @@ export function VideoChatPage() {
                 break;
               }
               setWsError(msg.message);
-              if (msg.code === 'SESSION_REPLACED') {
+              if (msg.code === 'CHAT_MODERATION_WARNING') {
+                appendSystemMessage(msg.message);
+              } else if (msg.code === 'NO_FACE_VISIBLE') {
+                appendSystemMessage(msg.message);
+                if (callStateRef.current === 'queued') {
+                  updateCallState('idle');
+                }
+              } else if (msg.code === 'SESSION_REPLACED' || msg.code === 'USER_TEMP_BANNED') {
                 cleanupPeerConnection();
                 updateCallState('idle');
               }
@@ -579,6 +603,7 @@ export function VideoChatPage() {
             type: 'NEXT_USER',
             sessionId: curSession,
             preferences: buildPreferences(),
+            vision: visionRef.current,
           })
         );
       } else {
@@ -614,6 +639,68 @@ export function VideoChatPage() {
     appendSystemMessage('Call ended. Press Start (Esc) whenever you are ready to match again.');
   }, [appendSystemMessage, cleanupPeerConnection, clearNextPending, resetTyping, stopMediaTracks, updateCallState]);
 
+  const pauseSessionForMissingFace = useCallback(() => {
+    clearNextPending();
+    cleanupPeerConnection();
+    resetTyping();
+    hasActiveSessionRef.current = false;
+    connectedBannerSessionRef.current = null;
+    const curSession = sessionIdRef.current;
+    sessionIdRef.current = null;
+    setSessionId(null);
+    setPartner(null);
+
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      if (curSession) {
+        wsRef.current.send(JSON.stringify({ type: 'END_SESSION', sessionId: curSession }));
+      } else {
+        wsRef.current.send(JSON.stringify({ type: 'LEAVE_QUEUE' }));
+      }
+    }
+    updateCallState('idle');
+    setWsError("Session paused: we couldn't see your face for over 10 seconds. Show your face in good light to restart.");
+    appendSystemMessage("Session paused — we couldn't see your face for 10s. Adjust your camera to continue.");
+  }, [appendSystemMessage, cleanupPeerConnection, clearNextPending, resetTyping, updateCallState]);
+
+  const isInVideoSession =
+    callState === 'connected' || callState === 'connecting_peer' || callState === 'reconnecting';
+
+  const facePresence = useFacePresence({
+    videoRef: localVideoRef,
+    isCamOn,
+    mediaReady,
+    isInCall: isInVideoSession,
+    faceMissingLimitMs: 10000,
+    onFaceMissingTimeout: pauseSessionForMissingFace,
+  });
+
+  useEffect(() => {
+    const nextVision: ClientVisionState = {
+      faceVisible: facePresence.faceVisible,
+      estimatedGender: facePresence.estimatedGender,
+      confidence: facePresence.confidence,
+    };
+    visionRef.current = nextVision;
+
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (callState !== 'queued' && !isInVideoSession) return;
+
+    const serialized = `${nextVision.faceVisible}:${nextVision.estimatedGender}:${Math.round(nextVision.confidence * 20)}`;
+    const now = Date.now();
+    const stateFlipped = lastVisionSentRef.current !== serialized;
+    if (stateFlipped || now - lastVisionSentAtRef.current >= 2500) {
+      lastVisionSentRef.current = serialized;
+      lastVisionSentAtRef.current = now;
+      ws.send(
+        JSON.stringify({
+          type: 'UPDATE_VISION_STATE',
+          vision: nextVision,
+        })
+      );
+    }
+  }, [callState, facePresence.confidence, facePresence.estimatedGender, facePresence.faceVisible, isInVideoSession]);
+
   const handlePrimaryEscAction = useCallback(() => {
     const cur = callStateRef.current;
     if (cur === 'idle' || cur === 'partner_disconnected') {
@@ -625,16 +712,11 @@ export function VideoChatPage() {
     }
   }, [connectAndQueue, handleEndCall, handleNext]);
 
-  // Initial mount: initialize local preview cleanly after StrictMode settle, optionally autostart queue
+  // Initial mount: initialize local preview cleanly after StrictMode settle
   useEffect(() => {
     const timer = setTimeout(() => {
       void refreshDevices();
-      void requestMedia().then((stream) => {
-        if (stream && wantsAutoStart && !autoStartTriggeredRef.current) {
-          autoStartTriggeredRef.current = true;
-          void connectAndQueue();
-        }
-      });
+      void requestMedia();
     }, 0);
 
     return () => {
@@ -643,6 +725,17 @@ export function VideoChatPage() {
     // Run only once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Autostart from Home hero only once live face-presence passes
+  useEffect(() => {
+    if (!wantsAutoStart || autoStartTriggeredRef.current) return;
+    if (!mediaReady || !facePresence.faceVisible || callState !== 'idle') return;
+    autoStartTriggeredRef.current = true;
+    const timer = setTimeout(() => {
+      void connectAndQueue();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [callState, connectAndQueue, facePresence.faceVisible, mediaReady, wantsAutoStart]);
 
   // Unmount cleanup ONLY (`[]`) — releases camera, mic, peer connection, and socket immediately
   useEffect(() => {
@@ -663,7 +756,7 @@ export function VideoChatPage() {
     };
   }, [cleanupPeerConnection, stopMediaTracks]);
 
-  // Escape keyboard shortcut matching Omegle / Umingle workflow
+  // Escape keyboard shortcut with debounce to prevent double-skip race conditions
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
@@ -676,6 +769,9 @@ export function VideoChatPage() {
         return;
       }
       e.preventDefault();
+      const now = Date.now();
+      if (now - lastEscAtRef.current < 350) return;
+      lastEscAtRef.current = now;
       handlePrimaryEscAction();
     };
     window.addEventListener('keydown', onKeyDown);
@@ -823,9 +919,15 @@ export function VideoChatPage() {
               )}
             />
 
-            {/* Remote Waiting / Searching / Idle Frosted Overlay (transparent over frosted-portal) */}
+            {/* Remote Waiting / Searching / Idle Overlay */}
             {callState !== 'connected' && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-ink">
+              <div
+                className={cn(
+                  'absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-ink',
+                  (callState === 'queued' || callState === 'connecting_ws' || (callState === 'connecting_peer' && !connectionTimedOut)) &&
+                    'bg-slate-950/90 text-white'
+                )}
+              >
                 {(callState === 'connecting_peer' || callState === 'reconnecting') && connectionTimedOut ? (
                   <div className="space-y-3 max-w-xs px-5 py-4 rounded-2xl bg-white/85 dark:bg-slate-900/90 backdrop-blur-md border border-white/90 dark:border-white/15 shadow-glass-sm">
                     <p className="text-sm font-bold text-ink">Video is taking longer than expected</p>
@@ -857,15 +959,14 @@ export function VideoChatPage() {
                     </div>
                   </div>
                 ) : callState === 'queued' || callState === 'connecting_ws' || callState === 'connecting_peer' ? (
-                  <div className="flex flex-col items-center gap-3">
-                    <div className="relative w-14 h-14 rounded-full bg-white/85 dark:bg-slate-800/85 border border-white dark:border-white/15 shadow-glass flex items-center justify-center">
-                      <Radio className="w-7 h-7 text-accent-500 dark:text-accent-400 animate-pulse" />
-                    </div>
-                    <p className="text-sm font-semibold text-ink max-w-xs">{statusHeadline}</p>
-                  </div>
+                  <div
+                    role="status"
+                    aria-label="Finding or connecting to stranger"
+                    className="w-11 h-11 rounded-full border-[3px] border-white/25 border-t-white animate-spin"
+                  />
                 ) : callState === 'reconnecting' ? (
                   <div className="flex flex-col items-center gap-2 bg-white/85 dark:bg-slate-800/90 border border-white/90 dark:border-white/15 px-4 py-3 rounded-2xl backdrop-blur-md shadow-glass">
-                    <Loader2 className="w-6 h-6 text-accent-500 animate-spin" />
+                    <div className="w-6 h-6 rounded-full border-2 border-accent-500/30 border-t-accent-500 animate-spin" />
                     <p className="text-xs font-semibold text-ink">Reconnecting video...</p>
                   </div>
                 ) : callState === 'partner_disconnected' ? (
@@ -954,9 +1055,10 @@ export function VideoChatPage() {
                 </span>
               )}
 
-              {partner?.country && (
-                <span className="px-2.5 py-0.5 rounded-full bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border border-white/85 dark:border-white/15 text-ink text-[11px] font-medium shadow-glass-sm">
-                  {partner.country}
+              {(partner?.countryName || partner?.country) && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border border-white/85 dark:border-white/15 text-ink text-[11px] font-medium shadow-glass-sm">
+                  {partner.flag ? <span>{partner.flag}</span> : null}
+                  <span>{partner.countryName || partner.country}</span>
                 </span>
               )}
             </div>
@@ -1000,10 +1102,39 @@ export function VideoChatPage() {
               muted
               playsInline
               className={cn(
-                'w-full h-full object-cover -scale-x-100 transition-opacity duration-200',
-                mediaReady && isCamOn ? 'opacity-100' : 'opacity-0'
+                'w-full h-full object-cover -scale-x-100 transition-all duration-300',
+                mediaReady && isCamOn ? 'opacity-100' : 'opacity-0',
+                facePresence.blurLocalPreview && 'blur-md scale-[1.03]'
               )}
             />
+
+            {/* Pre-start & In-call Client-Side Face Presence Pill Overlay */}
+            {mediaReady && isCamOn && !facePresence.faceVisible && (!isInVideoSession || facePresence.blurLocalPreview) && (
+              <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 w-max max-w-[90%]">
+                <div
+                  role="status"
+                  className={cn(
+                    'px-4 py-2 rounded-2xl bg-slate-950/85 text-white backdrop-blur-md shadow-lg text-center border',
+                    facePresence.blurLocalPreview ? 'border-rose-400/50' : 'border-white/15'
+                  )}
+                >
+                  <p className="text-xs font-bold leading-snug">
+                    {facePresence.blurLocalPreview
+                      ? "We can't see your face — show your face to continue"
+                      : facePresence.modelStatus === 'loading'
+                        ? 'Checking camera...'
+                        : "We can't see your face"}
+                  </p>
+                  {!facePresence.blurLocalPreview && (
+                    <p className="text-[11px] text-white/80 mt-0.5 leading-snug">
+                      {facePresence.modelStatus === 'loading'
+                        ? 'Preparing local face check...'
+                        : 'Face the camera in good light, then press Start.'}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Camera Off or Permission Prompt Fallback */}
             {(!mediaReady || !isCamOn) && (
@@ -1341,7 +1472,7 @@ export function VideoChatPage() {
                 </div>
               )}
 
-              {user?.isPremium && (
+              {(isPlusActive || user?.isPremium) && (
                 <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
                   <input
                     type="checkbox"
@@ -1373,7 +1504,7 @@ export function VideoChatPage() {
                 )}
               </button>
 
-              {!user?.isPremium ? (
+              {!(isPlusActive || user?.isPremium) ? (
                 <Link
                   to="/membership"
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-b from-accent-500 to-accent-600 text-white text-xs font-bold shadow-accent-soft hover:from-accent-600 hover:to-accent-700 transition-all"
@@ -1403,7 +1534,16 @@ export function VideoChatPage() {
             <form onSubmit={handleSendText} className="flex items-stretch gap-2">
               <button
                 type="button"
-                disabled={isStartingGuest || isNextPending}
+                disabled={
+                  isStartingGuest ||
+                  isNextPending ||
+                  (!isInActiveOrSearching && mediaReady && !facePresence.faceVisible)
+                }
+                title={
+                  !isInActiveOrSearching && mediaReady && !facePresence.faceVisible
+                    ? "We can't see your face. Face the camera in good light, then press Start."
+                    : undefined
+                }
                 onClick={handlePrimaryEscAction}
                 className={cn(
                   'min-w-[84px] sm:min-w-[96px] px-3.5 py-2.5 rounded-2xl flex flex-col items-center justify-center leading-tight font-display font-bold transition-all shrink-0 disabled:opacity-60',

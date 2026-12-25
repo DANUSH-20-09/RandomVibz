@@ -256,7 +256,7 @@ try {
   const wsA = await connectWs(tokenA);
   const wsB = await connectWs(tokenB);
 
-  wsA.sendJson({ type: 'JOIN_VIDEO_QUEUE', preferences: { language: 'en' } });
+  wsA.sendJson({ type: 'JOIN_VIDEO_QUEUE', preferences: { language: 'en' }, vision: { faceVisible: true, estimatedGender: 'unknown', confidence: 0 } });
   await wsA.waitFor((m) => m.type === 'QUEUE_JOINED' && m.queueType === 'video');
 
   wsB.sendJson({ type: 'JOIN_TEXT_QUEUE', preferences: { language: 'en' } });
@@ -317,8 +317,8 @@ try {
   console.log('6/8 Real-time text chat, Next, anti-rematch, and bidirectional block verified');
 
   // 7. Real 2-User Video Calling Signaling (Initiator -> Offer -> Answer -> ICE -> End)
-  wsA.sendJson({ type: 'JOIN_VIDEO_QUEUE', preferences: { language: 'en' } });
-  wsB.sendJson({ type: 'JOIN_VIDEO_QUEUE', preferences: { language: 'en' } });
+  wsA.sendJson({ type: 'JOIN_VIDEO_QUEUE', preferences: { language: 'en' }, vision: { faceVisible: true, estimatedGender: 'unknown', confidence: 0 } });
+  wsB.sendJson({ type: 'JOIN_VIDEO_QUEUE', preferences: { language: 'en' }, vision: { faceVisible: true, estimatedGender: 'unknown', confidence: 0 } });
 
   const [vMatchA, vMatchB] = await Promise.all([
     wsA.waitFor((m) => m.type === 'MATCH_FOUND' && m.isVideo),

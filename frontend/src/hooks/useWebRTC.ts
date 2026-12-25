@@ -5,10 +5,24 @@ import { apiFetch } from '../utils/api';
 const DEFAULT_STUN_SERVERS: string[] = [
   'stun:stun.l.google.com:19302',
   'stun:stun1.l.google.com:19302',
+  'stun:stun2.l.google.com:19302',
+  'stun:stun.cloudflare.com:3478',
 ];
 
-const ICE_STALL_RESTART_MS = 4500;
-const CONNECTION_TIMEOUT_MS = 12000;
+const ICE_STALL_RESTART_MS = 4000;
+const CONNECTION_TIMEOUT_MS = 10000;
+const ADAPTIVE_BITRATE_POLL_MS = 3000;
+
+export type VideoQualityTier = 'hd' | 'balanced' | 'saver';
+
+const QUALITY_TIER_PARAMS: Record<
+  VideoQualityTier,
+  { maxBitrate: number; maxFramerate: number; scaleResolutionDownBy: number }
+> = {
+  hd: { maxBitrate: 1_500_000, maxFramerate: 30, scaleResolutionDownBy: 1.0 },
+  balanced: { maxBitrate: 650_000, maxFramerate: 24, scaleResolutionDownBy: 1.5 },
+  saver: { maxBitrate: 320_000, maxFramerate: 15, scaleResolutionDownBy: 2.0 },
+};
 
 export interface TurnEnvConfig {
   turnUrls?: string;
@@ -81,6 +95,52 @@ function buildNegotiationCompatiblePeer(pc: RTCPeerConnection) {
   void pc;
 }
 
+/**
+ * Enhances Opus fmtp parameters with in-band FEC and DTX for crisp voice under packet loss
+ * without altering negotiated video codec order across Chrome, Android, and iOS Safari.
+ */
+export function tuneOpusFecAndDtx(sdp: string | undefined): string | undefined {
+  if (!sdp) return sdp;
+  const rtpmapMatch = sdp.match(/^a=rtpmap:(\d+)\s+opus\/48000(?:\/2)?\r?$/im);
+  if (!rtpmapMatch) return sdp;
+  const pt = rtpmapMatch[1];
+  const eol = sdp.includes('\r\n') ? '\r\n' : '\n';
+  const fmtpRegex = new RegExp(`^(a=fmtp:${pt}\\s+)([^\\r\\n]+)$`, 'im');
+  if (fmtpRegex.test(sdp)) {
+    return sdp.replace(fmtpRegex, (_full, prefix: string, params: string) => {
+      let next = params.trim();
+      if (!/(?:^|;)useinbandfec=/i.test(next)) next += ';useinbandfec=1';
+      if (!/(?:^|;)usedtx=/i.test(next)) next += ';usedtx=1';
+      return `${prefix}${next}`;
+    });
+  }
+  const rtpmapLineRegex = new RegExp(`^(a=rtpmap:${pt}\\s+opus\\/48000(?:\\/2)?)$`, 'im');
+  return sdp.replace(rtpmapLineRegex, `$1${eol}a=fmtp:${pt} minptime=10;useinbandfec=1;usedtx=1`);
+}
+
+async function applyTunedLocalDescription(
+  pc: RTCPeerConnection,
+  desc: RTCSessionDescriptionInit
+): Promise<RTCSessionDescriptionInit> {
+  if (!desc.sdp || (desc.type !== 'offer' && desc.type !== 'answer')) {
+    await pc.setLocalDescription(desc);
+    return desc;
+  }
+  const tunedSdp = tuneOpusFecAndDtx(desc.sdp);
+  if (!tunedSdp || tunedSdp === desc.sdp) {
+    await pc.setLocalDescription(desc);
+    return desc;
+  }
+  const tunedDesc: RTCSessionDescriptionInit = { type: desc.type, sdp: tunedSdp };
+  try {
+    await pc.setLocalDescription(tunedDesc);
+    return tunedDesc;
+  } catch {
+    await pc.setLocalDescription(desc);
+    return desc;
+  }
+}
+
 export interface UseWebRTCOptions {
   onConnectionConnected?: () => void;
   onConnectionReconnecting?: () => void;
@@ -103,6 +163,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
   const [connectionTimedOut, setConnectionTimedOut] = useState(false);
   const [turnRelayConfigured, setTurnRelayConfigured] = useState<boolean | null>(null);
   const [needsPlaybackUnlock, setNeedsPlaybackUnlock] = useState(false);
+  const [videoQualityTier, setVideoQualityTier] = useState<VideoQualityTier>('hd');
 
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
@@ -125,6 +186,9 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
   const iceFetchPromiseRef = useRef<Promise<RTCIceServer[]> | null>(null);
   const iceStallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectionTimeoutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statsIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const qualityTierRef = useRef<VideoQualityTier>('hd');
+  const healthyTicksRef = useRef<number>(0);
 
   const clearRecoveryTimers = useCallback(() => {
     if (iceStallTimerRef.current) {
@@ -136,6 +200,40 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       connectionTimeoutTimerRef.current = null;
     }
   }, []);
+
+  const stopAdaptiveBitrateMonitor = useCallback(() => {
+    if (statsIntervalRef.current) {
+      clearInterval(statsIntervalRef.current);
+      statsIntervalRef.current = null;
+    }
+    qualityTierRef.current = 'hd';
+    healthyTicksRef.current = 0;
+  }, []);
+
+  const applySenderQualityTier = useCallback(async (pc: RTCPeerConnection, tier: VideoQualityTier) => {
+    const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
+    if (!videoSender || typeof videoSender.getParameters !== 'function') return;
+    const preset = QUALITY_TIER_PARAMS[tier];
+    try {
+      const params = videoSender.getParameters();
+      if (!params.encodings || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      params.encodings[0].maxBitrate = preset.maxBitrate;
+      params.encodings[0].maxFramerate = preset.maxFramerate;
+      params.encodings[0].scaleResolutionDownBy = preset.scaleResolutionDownBy;
+      await videoSender.setParameters(params);
+    } catch {
+      // Some browsers restrict specific encoding fields cleanly without failing media
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearRecoveryTimers();
+      stopAdaptiveBitrateMonitor();
+    };
+  }, [clearRecoveryTimers, stopAdaptiveBitrateMonitor]);
 
   const refreshDevices = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -182,8 +280,18 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
 
         const stream = await navigator.mediaDevices.getUserMedia({
           video: videoId
-            ? { deviceId: { exact: videoId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-            : { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+            ? {
+                deviceId: { exact: videoId },
+                width: { ideal: 1280, max: 1280 },
+                height: { ideal: 720, max: 720 },
+                frameRate: { ideal: 30, max: 30 },
+              }
+            : {
+                facingMode: 'user',
+                width: { ideal: 1280, max: 1280 },
+                height: { ideal: 720, max: 720 },
+                frameRate: { ideal: 30, max: 30 },
+              },
           audio: {
             ...(audioId ? { deviceId: { exact: audioId } } : {}),
             echoCancellation: true,
@@ -236,6 +344,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
 
   const cleanupPeerConnection = useCallback(() => {
     clearRecoveryTimers();
+    stopAdaptiveBitrateMonitor();
     if (pcRef.current) {
       pcRef.current.onicecandidate = null;
       pcRef.current.ontrack = null;
@@ -256,11 +365,12 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     pendingSignalsRef.current = [];
     setConnectionTimedOut(false);
     setNeedsPlaybackUnlock(false);
+    setVideoQualityTier('hd');
     if (remoteVideoRef.current) {
       remoteVideoRef.current.pause();
       remoteVideoRef.current.srcObject = null;
     }
-  }, [clearRecoveryTimers]);
+  }, [clearRecoveryTimers, stopAdaptiveBitrateMonitor]);
 
   const checkHasTurnUrl = (servers: RTCIceServer[]): boolean =>
     servers.some((srv) => {
@@ -345,20 +455,88 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     void fetchIceServers();
   }, [fetchIceServers]);
 
+  const startAdaptiveBitrateMonitor = useCallback(
+    (pc: RTCPeerConnection, activeSessionId: string) => {
+      if (statsIntervalRef.current) {
+        clearInterval(statsIntervalRef.current);
+      }
+      statsIntervalRef.current = setInterval(() => {
+        if (pcRef.current !== pc || activeSessionIdRef.current !== activeSessionId) {
+          stopAdaptiveBitrateMonitor();
+          return;
+        }
+        void (async () => {
+          try {
+            const stats = await pc.getStats();
+            let fractionLost = 0;
+            let rttSeconds = 0;
+            let bandwidthLimited = false;
+
+            stats.forEach((report) => {
+              if (report.type === 'remote-inbound-rtp' && (report.kind === 'video' || report.mediaType === 'video')) {
+                if (typeof report.fractionLost === 'number') {
+                  fractionLost = Math.max(fractionLost, report.fractionLost);
+                }
+                if (typeof report.roundTripTime === 'number') {
+                  rttSeconds = Math.max(rttSeconds, report.roundTripTime);
+                }
+              } else if (report.type === 'candidate-pair' && report.state === 'succeeded') {
+                if (typeof report.currentRoundTripTime === 'number') {
+                  rttSeconds = Math.max(rttSeconds, report.currentRoundTripTime);
+                }
+              } else if (report.type === 'outbound-rtp' && (report.kind === 'video' || report.mediaType === 'video')) {
+                if (report.qualityLimitationReason === 'bandwidth') {
+                  bandwidthLimited = true;
+                }
+              }
+            });
+
+            const currentTier = qualityTierRef.current;
+            let nextTier: VideoQualityTier = currentTier;
+
+            if (fractionLost >= 0.08 || rttSeconds >= 0.55) {
+              nextTier = 'saver';
+              healthyTicksRef.current = 0;
+            } else if (fractionLost >= 0.035 || rttSeconds >= 0.3 || bandwidthLimited) {
+              nextTier = currentTier === 'saver' ? 'saver' : 'balanced';
+              healthyTicksRef.current = 0;
+            } else {
+              healthyTicksRef.current += 1;
+              if (healthyTicksRef.current >= 3) {
+                if (currentTier === 'saver') nextTier = 'balanced';
+                else if (currentTier === 'balanced') nextTier = 'hd';
+                healthyTicksRef.current = 0;
+              }
+            }
+
+            if (nextTier !== currentTier) {
+              qualityTierRef.current = nextTier;
+              setVideoQualityTier(nextTier);
+              await applySenderQualityTier(pc, nextTier);
+            }
+          } catch {
+            // Stats unavailable during teardown
+          }
+        })();
+      }, ADAPTIVE_BITRATE_POLL_MS);
+    },
+    [applySenderQualityTier, stopAdaptiveBitrateMonitor]
+  );
+
   const sendIceRestartOffer = useCallback(
     async (pc: RTCPeerConnection, activeSessionId: string, forceFromAnySide = false) => {
       try {
         pc.restartIce();
         if ((isInitiatorRef.current || forceFromAnySide) && pc.signalingState === 'stable') {
           const restartOffer = await pc.createOffer({ iceRestart: true });
-          await pc.setLocalDescription(restartOffer);
+          const finalRestartOffer = await applyTunedLocalDescription(pc, restartOffer);
           const ws = wsRef.current;
           if (ws?.readyState === WebSocket.OPEN && activeSessionIdRef.current === activeSessionId) {
             ws.send(
               JSON.stringify({
                 type: 'VIDEO_SIGNAL',
                 sessionId: activeSessionId,
-                signal: { type: 'offer', payload: restartOffer },
+                signal: { type: 'offer', payload: finalRestartOffer },
               })
             );
           }
@@ -396,7 +574,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
         const ice = pc.iceConnectionState;
         const conn = pc.connectionState;
         if (ice !== 'connected' && ice !== 'completed' && conn !== 'connected') {
-          console.debug('[RandomVibz WebRTC] Connection timed out after 12s', {
+          console.debug('[RandomVibz WebRTC] Connection timed out after 10s', {
             sessionId: activeSessionId,
             iceConnectionState: ice,
             connectionState: conn,
@@ -413,10 +591,16 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     clearRecoveryTimers();
     setConnectionTimedOut(false);
     onConnectionConnected?.();
+    if (pcRef.current && activeSessionIdRef.current) {
+      void applySenderQualityTier(pcRef.current, qualityTierRef.current);
+      if (!statsIntervalRef.current) {
+        startAdaptiveBitrateMonitor(pcRef.current, activeSessionIdRef.current);
+      }
+    }
     if (remoteVideoRef.current && remoteVideoRef.current.paused) {
       void remoteVideoRef.current.play().catch(() => {});
     }
-  }, [clearRecoveryTimers, onConnectionConnected]);
+  }, [applySenderQualityTier, clearRecoveryTimers, onConnectionConnected, startAdaptiveBitrateMonitor]);
 
   const flushPendingIce = useCallback(async (pc: RTCPeerConnection) => {
     const queued = pendingIceRef.current.splice(0);
@@ -459,7 +643,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
 
         const answer = await pc.createAnswer();
         if (!isStillCurrent()) return;
-        await pc.setLocalDescription(answer);
+        const finalAnswer = await applyTunedLocalDescription(pc, answer);
         if (!isStillCurrent()) return;
 
         if (ws?.readyState === WebSocket.OPEN) {
@@ -467,7 +651,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
             JSON.stringify({
               type: 'VIDEO_SIGNAL',
               sessionId: activeSessionId,
-              signal: { type: 'answer', payload: answer },
+              signal: { type: 'answer', payload: finalAnswer },
             })
           );
         }
@@ -646,7 +830,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
       if (isInitiator && pcRef.current === pc && activeSessionIdRef.current === activeSessionId) {
         const offer = await pc.createOffer();
         if (pcRef.current !== pc || activeSessionIdRef.current !== activeSessionId) return;
-        await pc.setLocalDescription(offer);
+        const finalOffer = await applyTunedLocalDescription(pc, offer);
         if (pcRef.current !== pc || activeSessionIdRef.current !== activeSessionId) return;
         if (ws?.readyState === WebSocket.OPEN) {
           ws.send(
@@ -655,7 +839,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
               sessionId: activeSessionId,
               signal: {
                 type: 'offer',
-                payload: offer,
+                payload: finalOffer,
               },
             })
           );
@@ -776,6 +960,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     connectionTimedOut,
     turnRelayConfigured,
     needsPlaybackUnlock,
+    videoQualityTier,
     unlockRemotePlayback,
     videoDevices,
     audioDevices,
