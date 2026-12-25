@@ -50,11 +50,13 @@ const PRE_CALL_POLL_MS = 450;
 const IN_CALL_POLL_MS = 1100;
 const ANALYSIS_WIDTH = 96;
 const ANALYSIS_HEIGHT = 72;
+const DETECT_MAX_WIDTH = 320;
 const GENDER_WINDOW_SIZE = 10;
-const MIN_FACE_SCORE = 0.45;
-const MIN_FACE_BOX_FRACTION = 0.08;
-const FROZEN_DIFF_THRESHOLD = 0.12;
-const FROZEN_CONSECUTIVE_LIMIT = 12;
+const MIN_FACE_SCORE = 0.28;
+const MIN_FACE_BOX_FRACTION = 0.065;
+const FROZEN_DIFF_THRESHOLD = 0.04;
+const FROZEN_CONSECUTIVE_LIMIT = 20;
+const PRE_START_MISS_DEBOUNCE = 3;
 
 /**
  * Low-CPU offscreen pixel integrity check.
@@ -186,10 +188,20 @@ export function aggregateGenderWindow(samples: ReadonlyArray<GenderSample>): {
 }
 
 interface HumanDetectorInstance {
+  config: {
+    face: {
+      description: { enabled: boolean };
+    };
+  };
+  models: {
+    loaded: () => string[];
+    models: Record<string, unknown>;
+  };
   load: () => Promise<unknown>;
   detect: (
     input: HTMLCanvasElement | HTMLVideoElement
   ) => Promise<{
+    error?: string | null;
     face?: Array<{
       score?: number;
       boxScore?: number;
@@ -225,14 +237,19 @@ export function useFacePresence(options: UseFacePresenceOptions): AggregatedVisi
   const humanRef = useRef<HumanDetectorInstance | null>(null);
   const modelStatusRef = useRef<VisionModelStatus>('loading');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const detectCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const prevLumaRef = useRef<Uint8ClampedArray | null>(null);
   const frozenTicksRef = useRef(0);
+  const faceVisibleRef = useRef(false);
+  const consecutiveMissesRef = useRef(0);
   const missingSinceRef = useRef<number | null>(null);
   const timeoutFiredRef = useRef(false);
   const onFaceMissingTimeoutRef = useRef(onFaceMissingTimeout);
   const genderWindowRef = useRef<GenderSample[]>([]);
   const lockedGenderRef = useRef<{ estimatedGender: VisionGender; confidence: number } | null>(null);
   const analyzingRef = useRef(false);
+  const descriptionLoadedRef = useRef(false);
+  const upgradingDescRef = useRef(false);
 
   useEffect(() => {
     onFaceMissingTimeoutRef.current = onFaceMissingTimeout;
@@ -244,12 +261,15 @@ export function useFacePresence(options: UseFacePresenceOptions): AggregatedVisi
     missingSinceRef.current = null;
     timeoutFiredRef.current = false;
     frozenTicksRef.current = 0;
+    consecutiveMissesRef.current = 0;
     setEstimatedGender('unknown');
     setConfidence(0);
     setFaceMissingMs(0);
   }, []);
 
-  // Load self-hosted @vladmandic/human (BlazeFace + FaceRes) strictly client-side from /models/
+  // Load self-hosted @vladmandic/human strictly client-side from /models/:
+  // Stage 1 loads lightweight BlazeFace (~526KB) + warms up first inference before unlocking 'ready'
+  // Stage 2 loads FaceRes (~6.7MB) incrementally in background for advisory gender estimation
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
@@ -262,18 +282,19 @@ export function useFacePresence(options: UseFacePresenceOptions): AggregatedVisi
         warmup: 'none' as const,
         async: true,
         debug: false,
-        filter: { enabled: false },
+        filter: { enabled: true, autoBrightness: true, return: false },
         face: {
           enabled: true,
           detector: {
-            enabled: true,
             maxDetected: 3,
-            minConfidence: 0.35,
+            minConfidence: 0.25,
+            iouThreshold: 0.2,
+            square: true,
             return: false,
           },
           mesh: { enabled: false },
           iris: { enabled: false },
-          description: { enabled: true },
+          description: { enabled: false },
           emotion: { enabled: false },
           antispoof: { enabled: false },
           liveness: { enabled: false },
@@ -285,14 +306,33 @@ export function useFacePresence(options: UseFacePresenceOptions): AggregatedVisi
         segmentation: { enabled: false },
       };
 
+      const warmupCanvas =
+        typeof document !== 'undefined' ? document.createElement('canvas') : null;
+      if (warmupCanvas) {
+        warmupCanvas.width = 64;
+        warmupCanvas.height = 64;
+      }
+
       const backends: Array<'webgl' | 'cpu'> = ['webgl', 'cpu'];
       for (const backend of backends) {
         if (cancelled) return;
         try {
-          const instance = new Human({ ...baseConfig, backend });
+          const instance = new Human({ ...baseConfig, backend }) as unknown as HumanDetectorInstance;
           await instance.load();
+          const hasLoadedDetector =
+            Boolean(instance.models?.models && Object.values(instance.models.models).some(Boolean)) ||
+            (typeof instance.models?.loaded === 'function' && instance.models.loaded().length > 0);
+          if (!hasLoadedDetector) {
+            continue;
+          }
+          if (warmupCanvas) {
+            const warmRes = await instance.detect(warmupCanvas);
+            if (warmRes?.error) {
+              continue;
+            }
+          }
           if (cancelled) return;
-          humanRef.current = instance as unknown as HumanDetectorInstance;
+          humanRef.current = instance;
           modelStatusRef.current = 'ready';
           setModelStatus('ready');
           return;
@@ -331,14 +371,32 @@ export function useFacePresence(options: UseFacePresenceOptions): AggregatedVisi
       return canvasRef.current;
     };
 
+    const ensureDetectCanvas = (vw: number, vh: number): HTMLCanvasElement | null => {
+      if (typeof document === 'undefined') return null;
+      const targetW = Math.min(DETECT_MAX_WIDTH, Math.max(160, vw));
+      const targetH = Math.max(120, Math.round((targetW * vh) / Math.max(1, vw)));
+      if (!detectCanvasRef.current) {
+        detectCanvasRef.current = document.createElement('canvas');
+      }
+      if (detectCanvasRef.current.width !== targetW || detectCanvasRef.current.height !== targetH) {
+        detectCanvasRef.current.width = targetW;
+        detectCanvasRef.current.height = targetH;
+      }
+      return detectCanvasRef.current;
+    };
+
     const runCheck = async () => {
-      if (cancelled || analyzingRef.current) return;
+      if (cancelled || analyzingRef.current || upgradingDescRef.current) return;
       analyzingRef.current = true;
       try {
         const now = Date.now();
-        const recordMissingFace = (reason: FaceFrameReason) => {
-          setFaceVisible(false);
-          setFrameReason(reason);
+        const recordMissingFace = (reason: FaceFrameReason, immediate = false) => {
+          consecutiveMissesRef.current += 1;
+          if (immediate || !faceVisibleRef.current || consecutiveMissesRef.current >= PRE_START_MISS_DEBOUNCE) {
+            faceVisibleRef.current = false;
+            setFaceVisible(false);
+            setFrameReason(reason);
+          }
           if (isInCall && (mediaReady || !isCamOn)) {
             if (missingSinceRef.current === null) {
               missingSinceRef.current = now;
@@ -366,7 +424,7 @@ export function useFacePresence(options: UseFacePresenceOptions): AggregatedVisi
           video.videoWidth === 0 ||
           video.videoHeight === 0
         ) {
-          recordMissingFace(!isCamOn ? 'camera_off' : 'no_face');
+          recordMissingFace(!isCamOn ? 'camera_off' : 'no_face', true);
           return;
         }
 
@@ -389,16 +447,17 @@ export function useFacePresence(options: UseFacePresenceOptions): AggregatedVisi
         }
 
         if (!integrity.ok) {
-          recordMissingFace(integrity.reason);
+          recordMissingFace(integrity.reason, true);
           return;
         }
 
         if (frozenTicksRef.current >= FROZEN_CONSECUTIVE_LIMIT) {
-          recordMissingFace('frozen');
+          recordMissingFace('frozen', true);
           return;
         }
 
         if (modelStatusRef.current === 'loading') {
+          faceVisibleRef.current = false;
           setFaceVisible(false);
           setFrameReason('no_face');
           return;
@@ -407,6 +466,8 @@ export function useFacePresence(options: UseFacePresenceOptions): AggregatedVisi
         if (modelStatusRef.current === 'fallback' || !humanRef.current) {
           // Graceful fallback when WebGL/WASM fails on restricted browsers:
           // rely on live frame-integrity + non-frozen feed check without blocking.
+          consecutiveMissesRef.current = 0;
+          faceVisibleRef.current = true;
           setFaceVisible(true);
           setFrameReason('ok');
           missingSinceRef.current = null;
@@ -415,7 +476,12 @@ export function useFacePresence(options: UseFacePresenceOptions): AggregatedVisi
           return;
         }
 
-        const detectRes = await humanRef.current.detect(video);
+        const detectCanvas = ensureDetectCanvas(video.videoWidth, video.videoHeight);
+        const dCtx = detectCanvas?.getContext('2d');
+        if (!detectCanvas || !dCtx) return;
+        dCtx.drawImage(video, 0, 0, detectCanvas.width, detectCanvas.height);
+
+        const detectRes = await humanRef.current.detect(detectCanvas);
         if (cancelled) return;
 
         const faces = Array.isArray(detectRes?.face) ? detectRes.face : [];
@@ -431,11 +497,30 @@ export function useFacePresence(options: UseFacePresenceOptions): AggregatedVisi
           return;
         }
 
+        consecutiveMissesRef.current = 0;
+        faceVisibleRef.current = true;
         setFaceVisible(true);
         setFrameReason('ok');
         missingSinceRef.current = null;
         timeoutFiredRef.current = false;
         setFaceMissingMs(0);
+
+        // Background-enable FaceRes (~6.7MB) only AFTER first face detection passes so startup is instant
+        if (!descriptionLoadedRef.current && !upgradingDescRef.current && humanRef.current) {
+          upgradingDescRef.current = true;
+          descriptionLoadedRef.current = true;
+          const inst = humanRef.current;
+          void (async () => {
+            try {
+              inst.config.face.description.enabled = true;
+              await inst.load();
+            } catch {
+              // Keep BlazeFace presence working cleanly even if FaceRes fails to load
+            } finally {
+              upgradingDescRef.current = false;
+            }
+          })();
+        }
 
         const mapped = mapHumanGender(primaryFace.gender, primaryFace.genderScore);
         if (mapped.gender !== 'unknown') {
