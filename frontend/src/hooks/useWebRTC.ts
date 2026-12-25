@@ -15,14 +15,35 @@ const ADAPTIVE_BITRATE_POLL_MS = 3000;
 
 export type VideoQualityTier = 'hd' | 'balanced' | 'saver';
 
-const QUALITY_TIER_PARAMS: Record<
+const QUALITY_TIER_PARAMS_FREE: Record<
   VideoQualityTier,
   { maxBitrate: number; maxFramerate: number; scaleResolutionDownBy: number }
 > = {
-  hd: { maxBitrate: 1_500_000, maxFramerate: 30, scaleResolutionDownBy: 1.0 },
-  balanced: { maxBitrate: 650_000, maxFramerate: 24, scaleResolutionDownBy: 1.5 },
-  saver: { maxBitrate: 320_000, maxFramerate: 15, scaleResolutionDownBy: 2.0 },
+  hd: { maxBitrate: 3_500_000, maxFramerate: 30, scaleResolutionDownBy: 1.0 },
+  balanced: { maxBitrate: 1_500_000, maxFramerate: 30, scaleResolutionDownBy: 1.5 },
+  saver: { maxBitrate: 650_000, maxFramerate: 24, scaleResolutionDownBy: 2.0 },
 };
+
+const QUALITY_TIER_PARAMS_PLUS: Record<
+  VideoQualityTier,
+  { maxBitrate: number; maxFramerate: number; scaleResolutionDownBy: number }
+> = {
+  hd: { maxBitrate: 12_000_000, maxFramerate: 60, scaleResolutionDownBy: 1.0 },
+  balanced: { maxBitrate: 4_000_000, maxFramerate: 30, scaleResolutionDownBy: 2.0 },
+  saver: { maxBitrate: 1_500_000, maxFramerate: 24, scaleResolutionDownBy: 3.0 },
+};
+
+export function formatTrackQualityBadge(track?: MediaStreamTrack | null, isPlusVerified = false): string | null {
+  if (!track || typeof track.getSettings !== 'function') return null;
+  const settings = track.getSettings();
+  const w = settings.width ?? 0;
+  const h = settings.height ?? 0;
+  if (isPlusVerified && (w >= 3840 || h >= 2160)) return '4K Plus';
+  if (w >= 1920 || h >= 1080) return 'HD / 1080p';
+  if (w >= 1280 || h >= 720) return 'HD / 720p';
+  if (h > 0) return `SD / ${h}p`;
+  return null;
+}
 
 export interface TurnEnvConfig {
   turnUrls?: string;
@@ -142,6 +163,7 @@ async function applyTunedLocalDescription(
 }
 
 export interface UseWebRTCOptions {
+  isPlusVerified?: boolean;
   onConnectionConnected?: () => void;
   onConnectionReconnecting?: () => void;
   onConnectionTimedOut?: () => void;
@@ -150,6 +172,7 @@ export interface UseWebRTCOptions {
 
 export function useWebRTC(options: UseWebRTCOptions = {}) {
   const {
+    isPlusVerified = false,
     onConnectionConnected,
     onConnectionReconnecting,
     onConnectionTimedOut,
@@ -164,6 +187,13 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
   const [turnRelayConfigured, setTurnRelayConfigured] = useState<boolean | null>(null);
   const [needsPlaybackUnlock, setNeedsPlaybackUnlock] = useState(false);
   const [videoQualityTier, setVideoQualityTier] = useState<VideoQualityTier>('hd');
+  const [activeResolutionBadge, setActiveResolutionBadge] = useState<string | null>(null);
+
+  const isPlusVerifiedRef = useRef<boolean>(Boolean(isPlusVerified));
+  const prevPlusVerifiedRef = useRef<boolean>(Boolean(isPlusVerified));
+  useEffect(() => {
+    isPlusVerifiedRef.current = Boolean(isPlusVerified);
+  }, [isPlusVerified]);
 
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
@@ -213,12 +243,14 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
   const applySenderQualityTier = useCallback(async (pc: RTCPeerConnection, tier: VideoQualityTier) => {
     const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
     if (!videoSender || typeof videoSender.getParameters !== 'function') return;
-    const preset = QUALITY_TIER_PARAMS[tier];
+    const presetMap = isPlusVerifiedRef.current ? QUALITY_TIER_PARAMS_PLUS : QUALITY_TIER_PARAMS_FREE;
+    const preset = presetMap[tier];
     try {
       const params = videoSender.getParameters();
       if (!params.encodings || params.encodings.length === 0) {
         params.encodings = [{}];
       }
+      params.degradationPreference = 'maintain-framerate';
       params.encodings[0].maxBitrate = preset.maxBitrate;
       params.encodings[0].maxFramerate = preset.maxFramerate;
       params.encodings[0].scaleResolutionDownBy = preset.scaleResolutionDownBy;
@@ -262,6 +294,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     if (localVideoRef.current) {
       localVideoRef.current.srcObject = null;
     }
+    setActiveResolutionBadge(null);
     setMediaReady(false);
   }, []);
 
@@ -278,27 +311,49 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
           localStreamRef.current.getTracks().forEach((t) => t.stop());
         }
 
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: videoId
-            ? {
-                deviceId: { exact: videoId },
-                width: { ideal: 1280, max: 1280 },
-                height: { ideal: 720, max: 720 },
-                frameRate: { ideal: 30, max: 30 },
-              }
-            : {
-                facingMode: 'user',
-                width: { ideal: 1280, max: 1280 },
-                height: { ideal: 720, max: 720 },
-                frameRate: { ideal: 30, max: 30 },
-              },
-          audio: {
-            ...(audioId ? { deviceId: { exact: audioId } } : {}),
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
+        const plusTier = isPlusVerifiedRef.current;
+        const primaryVideoConstraints: MediaTrackConstraints = plusTier
+          ? {
+              ...(videoId ? { deviceId: { exact: videoId } } : { facingMode: 'user' }),
+              width: { ideal: 3840, max: 3840 },
+              height: { ideal: 2160, max: 2160 },
+              frameRate: { ideal: 30, max: 60 },
+            }
+          : {
+              ...(videoId ? { deviceId: { exact: videoId } } : { facingMode: 'user' }),
+              width: { ideal: 1920, max: 1920 },
+              height: { ideal: 1080, max: 1080 },
+              frameRate: { ideal: 30, max: 30 },
+            };
+
+        const audioConstraints: MediaTrackConstraints = {
+          ...(audioId ? { deviceId: { exact: audioId } } : {}),
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        };
+
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: primaryVideoConstraints,
+            audio: audioConstraints,
+          });
+        } catch (primaryErr) {
+          if (
+            primaryErr instanceof DOMException &&
+            (primaryErr.name === 'OverconstrainedError' || primaryErr.name === 'ConstraintNotSatisfiedError')
+          ) {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: videoId
+                ? { deviceId: { ideal: videoId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+                : { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+              audio: audioConstraints,
+            });
+          } else {
+            throw primaryErr;
+          }
+        }
 
         localStreamRef.current = stream;
         if (localVideoRef.current) {
@@ -308,6 +363,9 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
           localVideoRef.current.srcObject = stream;
           void localVideoRef.current.play().catch(() => {});
         }
+
+        const vidTrack = stream.getVideoTracks()[0];
+        setActiveResolutionBadge(formatTrackQualityBadge(vidTrack, plusTier));
 
         stream.getAudioTracks().forEach((t) => {
           t.enabled = isMicOn;
@@ -454,6 +512,24 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
   useEffect(() => {
     void fetchIceServers();
   }, [fetchIceServers]);
+
+  // Upgrade preview constraints smoothly if server-verified Plus status resolves after preview opened
+  useEffect(() => {
+    const nextPlus = Boolean(isPlusVerified);
+    if (prevPlusVerifiedRef.current !== nextPlus) {
+      prevPlusVerifiedRef.current = nextPlus;
+      if (mediaReady && !activeSessionIdRef.current && localStreamRef.current) {
+        const t = setTimeout(() => {
+          void requestMedia(selectedVideoId || undefined, selectedAudioId || undefined);
+        }, 0);
+        return () => clearTimeout(t);
+      }
+      if (pcRef.current && activeSessionIdRef.current) {
+        void applySenderQualityTier(pcRef.current, qualityTierRef.current);
+      }
+    }
+    return undefined;
+  }, [applySenderQualityTier, isPlusVerified, mediaReady, requestMedia, selectedAudioId, selectedVideoId]);
 
   const startAdaptiveBitrateMonitor = useCallback(
     (pc: RTCPeerConnection, activeSessionId: string) => {
@@ -961,6 +1037,7 @@ export function useWebRTC(options: UseWebRTCOptions = {}) {
     turnRelayConfigured,
     needsPlaybackUnlock,
     videoQualityTier,
+    activeResolutionBadge,
     unlockRemotePlayback,
     videoDevices,
     audioDevices,

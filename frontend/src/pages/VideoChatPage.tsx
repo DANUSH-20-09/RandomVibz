@@ -22,16 +22,20 @@ import {
   Settings,
   ShieldAlert,
   Loader2,
+  ChevronDown,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
+import { useOnlineCount } from '../hooks/useOnlineCount';
 import { useWebRTC } from '../hooks/useWebRTC';
 import { useFacePresence } from '../hooks/useFacePresence';
 import { useTypingIndicator } from '../hooks/useTypingIndicator';
+import { isVerifiedPlusActive } from '../utils/membership';
 import { connectChatWebSocketWithGuestFallback } from '../utils/wsClient';
 import { setStoredAccessToken } from '../utils/api';
 import { SafetyActionModal } from '../components/SafetyActionModal';
 import { TypingIndicator } from '../components/TypingIndicator';
-import { BrandMark } from '../components/BrandLogo';
+import { BrandLogo, BrandMark } from '../components/BrandLogo';
+import { ThemeTogglePill } from '../components/Navbar';
 import { TurnstileWidget } from '../components/TurnstileWidget';
 import { IdleHockeyChatOverlay } from '../components/IdleHockeyChatOverlay';
 import { PageTransition, cn } from '../components/ui';
@@ -116,6 +120,9 @@ export function VideoChatPage() {
   const [girlsOnly, setGirlsOnly] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
+  const [mobilePipControlsOpen, setMobilePipControlsOpen] = useState(false);
+  const onlineUsers = useOnlineCount();
+  const isServerVerifiedPlus = isVerifiedPlusActive(user);
 
   const [wsError, setWsError] = useState<string | null>(null);
   const [isStartingGuest, setIsStartingGuest] = useState(false);
@@ -126,7 +133,6 @@ export function VideoChatPage() {
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [messageInput, setMessageInput] = useState('');
   const [chatInputFocused, setChatInputFocused] = useState(false);
-  const [hockeyDismissed, setHockeyDismissed] = useState(false);
   const chatInputRef = useRef<HTMLInputElement | null>(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [guestAdultChecked, setGuestAdultChecked] = useState(Boolean(user?.isAdult));
@@ -187,6 +193,7 @@ export function VideoChatPage() {
     connectionTimedOut,
     turnRelayConfigured,
     needsPlaybackUnlock,
+    activeResolutionBadge,
     unlockRemotePlayback,
     videoDevices,
     audioDevices,
@@ -205,6 +212,7 @@ export function VideoChatPage() {
     selectVideoDevice,
     selectAudioDevice,
   } = useWebRTC({
+    isPlusVerified: isServerVerifiedPlus,
     onConnectionConnected: handleWebRtcConnected,
     onConnectionReconnecting: handleWebRtcReconnecting,
     shouldAttemptReconnect: shouldAttemptWebRtcReconnect,
@@ -398,7 +406,6 @@ export function VideoChatPage() {
             case 'MATCH_FOUND': {
               clearNextPending();
               setCallEndedNotice(false);
-              setHockeyDismissed(false);
               connectedBannerSessionRef.current = msg.sessionId;
               hasActiveSessionRef.current = true;
               sessionIdRef.current = msg.sessionId;
@@ -448,7 +455,6 @@ export function VideoChatPage() {
               sendTypingSignal(false);
               setPartnerTyping(false);
               setChatInputFocused(false);
-              setHockeyDismissed(false);
               connectedBannerSessionRef.current = null;
               hasActiveSessionRef.current = false;
               sessionIdRef.current = null;
@@ -474,7 +480,6 @@ export function VideoChatPage() {
               sendTypingSignal(false);
               setPartnerTyping(false);
               setChatInputFocused(false);
-              setHockeyDismissed(false);
               connectedBannerSessionRef.current = null;
               sessionIdRef.current = null;
               setSessionId(null);
@@ -495,7 +500,6 @@ export function VideoChatPage() {
               sendTypingSignal(false);
               setPartnerTyping(false);
               setChatInputFocused(false);
-              setHockeyDismissed(false);
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
@@ -640,7 +644,6 @@ export function VideoChatPage() {
     stopMediaTracks();
     resetTyping();
     setChatInputFocused(false);
-    setHockeyDismissed(false);
     hasActiveSessionRef.current = false;
     connectedBannerSessionRef.current = null;
     const curSession = sessionIdRef.current;
@@ -916,12 +919,27 @@ export function VideoChatPage() {
   const currentLangLabel = LANGUAGE_OPTIONS.find((l) => l.code === language)?.label || 'Global Queue';
 
   return (
-    <PageTransition className="flex-1 min-h-0 flex flex-col w-full max-w-[1440px] mx-auto px-3 sm:px-5 pb-2">
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[44%_1fr] gap-3">
-        {/* LEFT COLUMN: Two equal-height (50% / 50%) stacked video panes */}
-        <div className="grid grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-3 h-[460px] sm:h-[540px] lg:h-full min-h-0">
-          {/* Remote Stranger Video Feed (Frosted Glass Portal matching Home Card) */}
-          <div className="relative frosted-portal h-full min-h-0 overflow-hidden flex items-center justify-center">
+    <PageTransition className="flex-1 min-h-0 flex flex-col w-full max-w-[1440px] mx-auto px-2 sm:px-4 md:px-5 pb-1 md:pb-2 overflow-hidden">
+      {/* MOBILE ONLY Compact Header Row */}
+      <div className="flex md:hidden items-center justify-between px-1.5 pt-2 pb-1.5 shrink-0">
+        <BrandLogo />
+        <div className="flex items-center gap-2">
+          <span
+            title="Real active WebSocket connections"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cream/90 dark:bg-slate-800/80 border border-white/85 dark:border-white/15 shadow-glass-sm text-[11px] font-semibold text-emerald-700 dark:text-emerald-400"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            <span>{onlineUsers}</span>
+          </span>
+          <ThemeTogglePill compact />
+        </div>
+      </div>
+
+      <div className="flex-1 min-h-0 flex flex-col gap-2 md:grid md:grid-cols-[44%_1fr] md:gap-3">
+        {/* VIDEO AREA: Single large mobile pane (with top-right PiP) -> Equal 50/50 split on Desktop */}
+        <div className="relative shrink-0 h-[47dvh] min-h-[220px] max-h-[52dvh] md:max-h-none md:h-full md:grid md:grid-rows-[minmax(0,1fr)_minmax(0,1fr)] md:gap-3 min-h-0">
+          {/* Remote Stranger Video Feed */}
+          <div className="relative frosted-portal w-full h-full min-h-0 overflow-hidden flex items-center justify-center">
             <video
               ref={remoteVideoRef}
               autoPlay
@@ -1028,7 +1046,7 @@ export function VideoChatPage() {
             )}
 
             {/* Top-left Status & Partner Metadata Pill */}
-            <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5 z-10">
+            <div className="absolute top-3 left-3 right-3 pr-[116px] sm:pr-[128px] md:pr-0 flex flex-wrap items-center gap-1.5 z-10 pointer-events-none">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/80 dark:bg-slate-900/80 backdrop-blur-md text-ink text-xs font-semibold border border-white/85 dark:border-white/15 shadow-glass-sm">
                 <span
                   className={cn(
@@ -1093,6 +1111,34 @@ export function VideoChatPage() {
               </span>
             </div>
 
+            {/* Mobile-Only Centered Face-Presence Pill inside main pane so it is never squeezed inside PiP */}
+            {mediaReady && isCamOn && !facePresence.faceVisible && (!isInVideoSession || facePresence.blurLocalPreview) && (
+              <div className="md:hidden pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 z-20 w-max max-w-[88%]">
+                <div
+                  role="status"
+                  className={cn(
+                    'px-4 py-2 rounded-2xl bg-slate-950/85 text-white backdrop-blur-md shadow-lg text-center border',
+                    facePresence.blurLocalPreview ? 'border-rose-400/50' : 'border-white/15'
+                  )}
+                >
+                  <p className="text-xs font-bold leading-snug">
+                    {facePresence.blurLocalPreview
+                      ? "We can't see your face — show your face to continue"
+                      : facePresence.modelStatus === 'loading'
+                        ? 'Checking camera...'
+                        : "We can't see your face"}
+                  </p>
+                  {!facePresence.blurLocalPreview && (
+                    <p className="text-[11px] text-white/80 mt-0.5 leading-snug">
+                      {facePresence.modelStatus === 'loading'
+                        ? 'Preparing local face check...'
+                        : 'Face the camera in good light, then press Start.'}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Bottom-right Quick Report / Block Buttons */}
             {partner && (
               <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5">
@@ -1116,8 +1162,15 @@ export function VideoChatPage() {
             )}
           </div>
 
-          {/* Local Camera Preview Feed (Frosted Glass Portal matching Home Card) */}
-          <div className="relative frosted-portal h-full min-h-0 overflow-hidden flex items-center justify-center">
+          {/* Local Camera Preview: Top-Right PiP on Mobile (< md), Bottom 50% Card on Desktop (md+) */}
+          <div
+            onClick={() => {
+              if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                setMobilePipControlsOpen((prev) => !prev);
+              }
+            }}
+            className="frosted-portal absolute top-2.5 right-2.5 z-20 w-[104px] sm:w-[116px] h-[142px] sm:h-[156px] rounded-2xl border-2 border-white/85 dark:border-white/25 shadow-glass-lg cursor-pointer md:static md:inset-auto md:w-full md:h-full md:min-h-0 md:rounded-[20px] md:border md:shadow-glass md:cursor-default overflow-hidden flex items-center justify-center"
+          >
             <video
               ref={localVideoRef}
               autoPlay
@@ -1130,9 +1183,9 @@ export function VideoChatPage() {
               )}
             />
 
-            {/* Pre-start & In-call Client-Side Face Presence Pill Overlay (Centered cleanly on preview) */}
+            {/* Desktop Pre-start & In-call Client-Side Face Presence Pill Overlay */}
             {mediaReady && isCamOn && !facePresence.faceVisible && (!isInVideoSession || facePresence.blurLocalPreview) && (
-              <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 w-max max-w-[88%]">
+              <div className="hidden md:block pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 w-max max-w-[88%]">
                 <div
                   role="status"
                   className={cn(
@@ -1155,6 +1208,47 @@ export function VideoChatPage() {
                     </p>
                   )}
                 </div>
+              </div>
+            )}
+
+            {/* Mobile PiP Tap Controls (Mic / Cam only — no Flip Camera) */}
+            {(mobilePipControlsOpen || !isMicOn || !isCamOn) && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="flex md:hidden absolute bottom-1.5 left-1/2 -translate-x-1/2 z-30 items-center gap-1"
+              >
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleMic();
+                  }}
+                  aria-label={isMicOn ? 'Mute microphone' : 'Unmute microphone'}
+                  className={cn(
+                    'p-1.5 rounded-lg backdrop-blur-md border shadow-xs transition-all',
+                    isMicOn
+                      ? 'bg-slate-950/75 text-white border-white/25'
+                      : 'bg-rose-500 text-white border-rose-400'
+                  )}
+                >
+                  {isMicOn ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleCam();
+                  }}
+                  aria-label={isCamOn ? 'Turn off camera' : 'Turn on camera'}
+                  className={cn(
+                    'p-1.5 rounded-lg backdrop-blur-md border shadow-xs transition-all',
+                    isCamOn
+                      ? 'bg-slate-950/75 text-white border-white/25'
+                      : 'bg-rose-500 text-white border-rose-400'
+                  )}
+                >
+                  {isCamOn ? <VideoIcon className="w-3.5 h-3.5" /> : <VideoOff className="w-3.5 h-3.5" />}
+                </button>
               </div>
             )}
 
@@ -1201,8 +1295,8 @@ export function VideoChatPage() {
               </div>
             )}
 
-            {/* Compact Bottom-Right Frosted Controls (Mic, Camera, Device Settings) */}
-            <div className="absolute bottom-3 right-3 z-20 flex items-center gap-1.5">
+            {/* Desktop Compact Bottom-Right Frosted Controls (Mic, Camera, Device Settings) */}
+            <div className="hidden md:flex absolute bottom-3 right-3 z-20 items-center gap-1.5">
               <button
                 type="button"
                 onClick={toggleMic}
@@ -1252,11 +1346,25 @@ export function VideoChatPage() {
 
             {/* Collapsible Device Selector Popover (tucked in bottom-right, never covering face) */}
             {deviceMenuOpen && (videoDevices.length > 0 || audioDevices.length > 0) && (
-              <div className="absolute bottom-14 right-3 z-30 w-60 max-w-[calc(100%-1.5rem)] p-3 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-white/90 dark:border-white/15 shadow-glass space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-ink-secondary">
-                    Devices
-                  </span>
+              <div className="hidden md:block absolute bottom-14 right-3 z-30 w-60 max-w-[calc(100%-1.5rem)] p-3 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-white/90 dark:border-white/15 shadow-glass space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-ink-secondary">
+                      Devices
+                    </span>
+                    {activeResolutionBadge && (
+                      <span
+                        className={cn(
+                          'px-1.5 py-0.5 rounded-md text-[10px] font-bold',
+                          activeResolutionBadge === '4K Plus'
+                            ? 'bg-accent-500/20 text-accent-600 dark:text-accent-300'
+                            : 'bg-slate-200/80 dark:bg-slate-800 text-ink-secondary'
+                        )}
+                      >
+                        {activeResolutionBadge}
+                      </span>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() => setDeviceMenuOpen(false)}
@@ -1313,10 +1421,33 @@ export function VideoChatPage() {
           </div>
         </div>
 
-        {/* RIGHT COLUMN: Frosted White Glass Live Chat, Rules & Start/Next/Stop Controls */}
-        <div className="relative frosted-portal flex flex-col overflow-hidden min-h-[420px] lg:min-h-0 lg:h-full">
-          {/* Status + 18+ Safety Guidelines Header */}
-          <div className="p-4 sm:p-5 border-b border-white/65 dark:border-white/10 bg-white/35 dark:bg-slate-900/35 space-y-2.5 shrink-0">
+        {/* RIGHT COLUMN (Desktop) / BOTTOM CHAT PANEL (Mobile) */}
+        <div className="relative flex-1 min-h-0 frosted-portal flex flex-col overflow-hidden md:h-full">
+          {/* Mobile Compact Status Header */}
+          <div className="flex md:hidden items-center justify-between gap-2 px-3 py-2 border-b border-white/65 dark:border-white/10 bg-white/35 dark:bg-slate-900/35 shrink-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="px-1.5 py-0.5 rounded bg-accent-500 text-white text-[10px] font-extrabold shrink-0">
+                18+
+              </span>
+              <p
+                className={cn(
+                  'text-xs font-semibold truncate',
+                  wsError ? 'text-rose-600 dark:text-rose-400' : 'text-ink'
+                )}
+              >
+                {statusHeadline}
+              </p>
+            </div>
+            {(partner?.countryName || partner?.country) && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/80 dark:bg-slate-800/80 text-[11px] font-medium text-ink shrink-0">
+                {partner.flag ? <span>{partner.flag}</span> : null}
+                <span>{partner.countryName || partner.country}</span>
+              </span>
+            )}
+          </div>
+
+          {/* Desktop Status + 18+ Safety Guidelines Header */}
+          <div className="hidden md:block p-4 sm:p-5 border-b border-white/65 dark:border-white/10 bg-white/35 dark:bg-slate-900/35 space-y-2.5 shrink-0">
             <p
               className={cn(
                 'text-sm sm:text-base font-display font-bold tracking-tight',
@@ -1550,8 +1681,8 @@ export function VideoChatPage() {
           )}
 
           {/* Bottom Filter Pills + [ Start/Next/Stop (Esc) ] + Inline Chat Input */}
-          <div className="p-3 bg-white/45 dark:bg-slate-900/45 border-t border-white/65 dark:border-white/10 space-y-2.5 shrink-0">
-            {/* Smart Match + Get Plus Pill Row */}
+          <div className="p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pb-3 bg-white/45 dark:bg-slate-900/45 border-t border-white/65 dark:border-white/10 space-y-2 md:space-y-2.5 shrink-0">
+            {/* Row 1: Smart Match / Language ▾ on left + ⚡ Get Plus on right */}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -1565,18 +1696,19 @@ export function VideoChatPage() {
                     <Tag className="w-2.5 h-2.5" /> {interests.length}
                   </span>
                 )}
+                <ChevronDown className="w-3 h-3 text-ink-muted" />
               </button>
 
               {!(isPlusActive || user?.isPremium) ? (
                 <Link
                   to="/membership"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-b from-accent-500 to-accent-600 text-white text-xs font-bold shadow-accent-soft hover:from-accent-600 hover:to-accent-700 transition-all"
+                  className="ml-auto md:ml-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-b from-accent-500 to-accent-600 text-white text-xs font-bold shadow-accent-soft hover:from-accent-600 hover:to-accent-700 transition-all"
                 >
                   <Zap className="w-3.5 h-3.5 fill-current" />
                   <span>Get Plus</span>
                 </Link>
               ) : (
-                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-accent-50 dark:bg-accent-500/20 border border-accent-200 dark:border-accent-400/30 text-accent-700 dark:text-accent-200 text-xs font-semibold">
+                <span className="ml-auto md:ml-0 inline-flex items-center gap-1 px-3 py-1 rounded-full bg-accent-50 dark:bg-accent-500/20 border border-accent-200 dark:border-accent-400/30 text-accent-700 dark:text-accent-200 text-xs font-semibold">
                   <Sparkles className="w-3.5 h-3.5" /> Plus Active
                 </span>
               )}
@@ -1585,7 +1717,7 @@ export function VideoChatPage() {
                 <button
                   type="button"
                   onClick={handleEndCall}
-                  className="ml-auto inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-rose-50 dark:bg-rose-950/75 hover:bg-rose-100 dark:hover:bg-rose-900/75 text-rose-700 dark:text-rose-200 border border-rose-200 dark:border-rose-500/35 text-xs font-semibold transition-colors"
+                  className="hidden md:inline-flex ml-auto items-center gap-1 px-3 py-1.5 rounded-full bg-rose-50 dark:bg-rose-950/75 hover:bg-rose-100 dark:hover:bg-rose-900/75 text-rose-700 dark:text-rose-200 border border-rose-200 dark:border-rose-500/35 text-xs font-semibold transition-colors"
                 >
                   <PhoneOff className="w-3.5 h-3.5" />
                   <span>End Call</span>
@@ -1593,8 +1725,8 @@ export function VideoChatPage() {
               )}
             </div>
 
-            {/* Primary Start/Next/Stop (Esc) Button + Live Text Chat Input Bar */}
-            <form onSubmit={handleSendText} className="flex items-stretch gap-2">
+            {/* Row 2: Start / Skip + Mobile Square Stop + Live Text Chat Input Bar */}
+            <form onSubmit={handleSendText} className="flex items-stretch gap-1.5 md:gap-2">
               <button
                 type="button"
                 disabled={
@@ -1607,30 +1739,43 @@ export function VideoChatPage() {
                     ? "We can't see your face. Face the camera in good light, then press Start."
                     : undefined
                 }
-                onClick={handlePrimaryEscAction}
+                onClick={() => {
+                  if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                    if (isInActiveOrSearching) {
+                      handleNext();
+                    } else {
+                      void connectAndQueue();
+                    }
+                  } else {
+                    handlePrimaryEscAction();
+                  }
+                }}
                 className={cn(
-                  'min-w-[84px] sm:min-w-[96px] px-3.5 py-2.5 rounded-2xl flex flex-col items-center justify-center leading-tight font-display font-bold transition-all shrink-0 disabled:opacity-60',
-                  callState === 'connecting_peer' || callState === 'connected' || callState === 'reconnecting'
-                    ? 'bg-gradient-to-b from-accent-500 to-accent-600 text-white shadow-accent-soft hover:from-accent-600 hover:to-accent-700'
-                    : callState === 'queued' || callState === 'connecting_ws'
-                      ? 'bg-rose-500 hover:bg-rose-600 text-white shadow-glass-sm'
-                      : 'bg-gradient-to-b from-accent-500 to-accent-600 text-white shadow-accent-soft hover:from-accent-600 hover:to-accent-700'
+                  'min-w-[72px] md:min-w-[96px] px-3 md:px-3.5 py-2 md:py-2.5 rounded-2xl flex flex-col items-center justify-center leading-tight font-display font-bold transition-all shrink-0 disabled:opacity-60',
+                  callState === 'queued' || callState === 'connecting_ws'
+                    ? 'bg-gradient-to-b from-accent-500 to-accent-600 md:bg-none md:bg-rose-500 md:hover:bg-rose-600 text-white shadow-accent-soft md:shadow-glass-sm'
+                    : 'bg-gradient-to-b from-accent-500 to-accent-600 text-white shadow-accent-soft hover:from-accent-600 hover:to-accent-700'
                 )}
               >
                 {isStartingGuest ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <>
-                    <span className="inline-flex items-center gap-1 text-sm">
+                    <span className="inline-flex items-center gap-1 text-xs md:text-sm">
                       {callState === 'connecting_peer' ||
                       callState === 'connected' ||
                       callState === 'reconnecting' ? (
                         <>
-                          <SkipForward className="w-3.5 h-3.5" /> Next
+                          <SkipForward className="w-3.5 h-3.5" />
+                          <span className="md:hidden">Skip</span>
+                          <span className="hidden md:inline">Next</span>
                         </>
                       ) : callState === 'queued' || callState === 'connecting_ws' ? (
                         <>
-                          <Square className="w-3 h-3 fill-current" /> Stop
+                          <Square className="w-3 h-3 fill-current hidden md:inline" />
+                          <SkipForward className="w-3.5 h-3.5 md:hidden" />
+                          <span className="md:hidden">Skip</span>
+                          <span className="hidden md:inline">Stop</span>
                         </>
                       ) : (
                         <>
@@ -1638,12 +1783,29 @@ export function VideoChatPage() {
                         </>
                       )}
                     </span>
-                    <span className="text-[10px] font-normal opacity-85">Esc</span>
+                    <span className="hidden md:inline text-[10px] font-normal opacity-85">Esc</span>
                   </>
                 )}
               </button>
 
-              <div className="relative flex-1 flex items-center gap-1.5 px-3.5 rounded-2xl bg-white/80 dark:bg-slate-800/80 border border-white/90 dark:border-white/15 shadow-glass-sm focus-within:border-accent-400 focus-within:bg-white dark:focus-within:bg-slate-800 transition-all overflow-hidden">
+              {/* Mobile Compact Square Stop Button */}
+              <button
+                type="button"
+                disabled={!isInActiveOrSearching}
+                onClick={handleEndCall}
+                aria-label="Stop call"
+                title="Stop"
+                className={cn(
+                  'flex md:hidden w-11 rounded-2xl items-center justify-center shrink-0 border transition-all disabled:opacity-40',
+                  isInActiveOrSearching
+                    ? 'bg-rose-500 hover:bg-rose-600 text-white border-rose-400 shadow-glass-sm'
+                    : 'bg-white/75 dark:bg-slate-800/80 text-ink-muted border-white/85 dark:border-white/15'
+                )}
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+              </button>
+
+              <div className="relative flex-1 flex items-center gap-1.5 px-3 md:px-3.5 rounded-2xl bg-white/80 dark:bg-slate-800/80 border border-white/90 dark:border-white/15 shadow-glass-sm focus-within:border-accent-400 focus-within:bg-white dark:focus-within:bg-slate-800 transition-all overflow-hidden">
                 <input
                   ref={chatInputRef}
                   type="text"
@@ -1654,32 +1816,25 @@ export function VideoChatPage() {
                   disabled={callState !== 'connected'}
                   placeholder={
                     callState === 'connected'
-                      ? 'Type a message...'
-                      : 'Start a video chat to send live messages...'
+                      ? 'Message...'
+                      : 'Message...'
                   }
                   maxLength={2000}
-                  className="w-full py-2.5 bg-transparent text-sm text-ink placeholder:text-ink-muted focus:outline-none disabled:cursor-not-allowed"
+                  className="w-full py-2 md:py-2.5 bg-transparent text-sm text-ink placeholder:text-ink-muted focus:outline-none disabled:cursor-not-allowed"
                 />
                 <button
                   type="submit"
                   disabled={callState !== 'connected' || !messageInput.trim()}
                   aria-label="Send message"
-                  className="p-2 rounded-xl text-accent-600 hover:bg-accent-50 disabled:opacity-40 disabled:hover:bg-transparent transition-colors shrink-0"
+                  className="p-1.5 md:p-2 rounded-xl text-accent-600 hover:bg-accent-50 disabled:opacity-40 disabled:hover:bg-transparent transition-colors shrink-0"
                 >
                   <Send className="w-4 h-4" />
                 </button>
                 <IdleHockeyChatOverlay
-                  visible={
-                    callState !== 'connected' &&
-                    !chatInputFocused &&
-                    messageInput.length === 0 &&
-                    !hockeyDismissed
-                  }
+                  eligible={!chatInputFocused && messageInput.length === 0}
+                  activityTick={messages.length}
                   onDismissAndFocus={() => {
-                    setHockeyDismissed(true);
-                    if (callState === 'connected') {
-                      chatInputRef.current?.focus();
-                    }
+                    chatInputRef.current?.focus();
                   }}
                 />
               </div>

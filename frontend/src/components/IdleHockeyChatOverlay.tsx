@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { cn } from './ui';
 
 export interface IdleHockeyChatOverlayProps {
-  /** Whether the user is currently idle/not actively chatting and overlay should display. */
-  visible: boolean;
-  /** Called when the user clicks or activates the overlay to dismiss it and focus the input. */
+  /** Whether the chat input is eligible for idle animation (e.g., unfocused & empty). */
+  eligible: boolean;
+  /** Incrementing signal on user activity or new chat messages to reset the 5.5s inactivity timer. */
+  activityTick?: number;
+  /** Called when user clicks or activates the overlay to wake up cleanly and focus the input. */
   onDismissAndFocus: () => void;
   /** Optional extra classes to match parent container border-radius or spacing. */
   className?: string;
@@ -50,6 +52,7 @@ interface PlayerPose {
 
 const VIRTUAL_HEIGHT = 28;
 const LOOP_DURATION_SEC = 12.0;
+const IDLE_ACTIVATION_DELAY_MS = 5500;
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -413,18 +416,23 @@ function drawPixelPlayer(ctx: CanvasRenderingContext2D, player: PlayerPose) {
 }
 
 /**
- * Retro pixel-art frosted-glass ice hockey overlay rendered inside chat message inputs
- * whenever the user is not actively connected and chatting.
+ * Retro pixel-art translucent frosted-glass ice hockey overlay rendered inside chat message inputs
+ * after 5.5 seconds of inactivity, slowly freezing in with frost crystals creeping from corners.
  */
 export function IdleHockeyChatOverlay({
-  visible,
+  eligible,
+  activityTick = 0,
   onDismissAndFocus,
   className,
 }: IdleHockeyChatOverlayProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const offscreenRef = useRef<HTMLCanvasElement | null>(null);
-  const visibleRef = useRef(visible);
+
+  const [frozenActive, setFrozenActive] = useState(false);
+  const isShowing = eligible && frozenActive;
+  const isShowingRef = useRef(isShowing);
+  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return false;
@@ -432,8 +440,8 @@ export function IdleHockeyChatOverlay({
   });
 
   useEffect(() => {
-    visibleRef.current = visible;
-  }, [visible]);
+    isShowingRef.current = isShowing;
+  }, [isShowing]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -442,6 +450,52 @@ export function IdleHockeyChatOverlay({
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
+
+  // Manage 5.5-second inactivity delay and instant timer reset on user interactions / new messages
+  useEffect(() => {
+    const clearIdleTimer = () => {
+      if (idleTimerRef.current) {
+        clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+    };
+
+    const scheduleIdleCountdown = () => {
+      clearIdleTimer();
+      idleTimerRef.current = setTimeout(() => {
+        setFrozenActive(true);
+      }, IDLE_ACTIVATION_DELAY_MS);
+    };
+
+    const resetTimerFromInteraction = (e: Event) => {
+      if (e.target && containerRef.current?.contains(e.target as Node)) {
+        return;
+      }
+      setFrozenActive(false);
+      scheduleIdleCountdown();
+    };
+
+    if (!eligible) {
+      clearIdleTimer();
+      const resetId = setTimeout(() => setFrozenActive(false), 0);
+      return () => clearTimeout(resetId);
+    }
+
+    const wakeResetId = setTimeout(() => {
+      setFrozenActive(false);
+      scheduleIdleCountdown();
+    }, 0);
+
+    window.addEventListener('pointerdown', resetTimerFromInteraction, { passive: true });
+    window.addEventListener('keydown', resetTimerFromInteraction);
+
+    return () => {
+      clearTimeout(wakeResetId);
+      clearIdleTimer();
+      window.removeEventListener('pointerdown', resetTimerFromInteraction);
+      window.removeEventListener('keydown', resetTimerFromInteraction);
+    };
+  }, [eligible, activityTick]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -561,12 +615,12 @@ export function IdleHockeyChatOverlay({
       // Draw pixel scene onto offscreen virtual buffer
       offCtx.clearRect(0, 0, vWidth, VIRTUAL_HEIGHT);
 
-      // Ice surface tint & subtle glossy sheen band
-      offCtx.fillStyle = 'rgba(186, 230, 253, 0.10)';
+      // Ice surface tint & subtle glossy sheen band (kept ultra-translucent so input text shines through)
+      offCtx.fillStyle = 'rgba(186, 230, 253, 0.08)';
       offCtx.fillRect(0, 3, vWidth, VIRTUAL_HEIGHT - 5);
 
       const sheenX = ((elapsedSec * 14) % (vWidth + 40)) - 20;
-      offCtx.fillStyle = 'rgba(240, 249, 255, 0.08)';
+      offCtx.fillStyle = 'rgba(240, 249, 255, 0.11)';
       for (let row = 4; row < VIRTUAL_HEIGHT - 3; row += 1) {
         offCtx.fillRect(Math.round(sheenX - row * 0.6), row, 10, 1);
       }
@@ -648,7 +702,7 @@ export function IdleHockeyChatOverlay({
     };
 
     const tick = (nowMs: number) => {
-      if (!visibleRef.current || document.hidden || reducedMotion) {
+      if (!isShowingRef.current || document.hidden || reducedMotion) {
         rafId = null;
         return;
       }
@@ -659,7 +713,7 @@ export function IdleHockeyChatOverlay({
     };
 
     const startOrPauseLoop = () => {
-      if (!visibleRef.current || document.hidden) {
+      if (!isShowingRef.current || document.hidden) {
         stopLoop();
         return;
       }
@@ -684,7 +738,7 @@ export function IdleHockeyChatOverlay({
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => {
             syncDimensions();
-            if (visibleRef.current) {
+            if (isShowingRef.current) {
               renderFrame(0, false);
             }
           })
@@ -698,41 +752,51 @@ export function IdleHockeyChatOverlay({
       document.removeEventListener('visibilitychange', onVisibilityChange);
       resizeObserver?.disconnect();
     };
-  }, [visible, reducedMotion]);
+  }, [isShowing, reducedMotion]);
+
+  const handleWake = () => {
+    setFrozenActive(false);
+    onDismissAndFocus();
+  };
 
   return (
     <div
       ref={containerRef}
       role="button"
-      tabIndex={visible ? 0 : -1}
-      aria-hidden={!visible}
-      aria-label="Interactive frosted hockey idle animation — click to dismiss"
-      onClick={onDismissAndFocus}
+      tabIndex={isShowing ? 0 : -1}
+      aria-hidden={!isShowing}
+      aria-label="Interactive translucent frosted hockey animation — click to dismiss and type"
+      onClick={handleWake}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onDismissAndFocus();
+          handleWake();
         }
       }}
       style={{
         background:
-          'linear-gradient(135deg, rgba(11, 24, 44, 0.85) 0%, rgba(20, 46, 80, 0.78) 50%, rgba(12, 31, 58, 0.86) 100%)',
+          'linear-gradient(135deg, rgba(22, 48, 72, 0.32) 0%, rgba(28, 58, 88, 0.28) 50%, rgba(18, 42, 66, 0.34) 100%)',
         boxShadow:
-          'inset 0 0 18px rgba(125, 211, 252, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.28)',
+          'inset 0 0 18px rgba(125, 211, 252, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.26)',
       }}
       className={cn(
-        'absolute inset-0 z-10 overflow-hidden rounded-2xl backdrop-blur-md border border-sky-200/45 transition-opacity duration-[250ms] select-none',
-        visible ? 'opacity-100 pointer-events-auto cursor-pointer' : 'opacity-0 pointer-events-none',
+        'absolute inset-0 z-10 overflow-hidden rounded-2xl backdrop-blur-[5px] border border-sky-200/40 select-none',
+        isShowing
+          ? 'opacity-100 scale-100 pointer-events-auto cursor-pointer transition-all duration-[2000ms] ease-out'
+          : 'opacity-0 scale-[1.01] pointer-events-none transition-all duration-200 ease-in',
         className
       )}
     >
-      {/* Soft top-left & right crystalline vignette */}
+      {/* Translucent frost mist creeping gently inward from corners */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0"
+        className={cn(
+          'pointer-events-none absolute inset-0 transition-all',
+          isShowing ? 'opacity-100 scale-100 duration-[2000ms] ease-out' : 'opacity-0 scale-110 duration-200'
+        )}
         style={{
           background:
-            'radial-gradient(circle at 92% 18%, rgba(224, 242, 254, 0.22) 0%, transparent 45%), radial-gradient(circle at 8% 85%, rgba(186, 230, 253, 0.16) 0%, transparent 40%)',
+            'radial-gradient(circle at 96% 10%, rgba(224, 242, 254, 0.28) 0%, transparent 48%), radial-gradient(circle at 4% 90%, rgba(186, 230, 253, 0.22) 0%, transparent 44%)',
         }}
       />
 
@@ -744,11 +808,16 @@ export function IdleHockeyChatOverlay({
         style={{ imageRendering: 'pixelated' }}
       />
 
-      {/* Top-right delicate crystalline frost / snowflake accent */}
+      {/* Top-right delicate crystalline frost creeping inward from corner */}
       <svg
         aria-hidden="true"
         viewBox="0 0 48 48"
-        className="pointer-events-none absolute top-0.5 right-1 w-8 h-8 text-sky-100/65"
+        className={cn(
+          'pointer-events-none absolute top-0.5 right-1 w-8 h-8 text-sky-100/80 transition-all',
+          isShowing
+            ? 'opacity-100 translate-x-0 translate-y-0 scale-100 duration-[2000ms] ease-out'
+            : 'opacity-0 translate-x-2 -translate-y-2 scale-75 duration-200'
+        )}
         fill="none"
         stroke="currentColor"
         strokeWidth="1.4"
@@ -758,11 +827,16 @@ export function IdleHockeyChatOverlay({
         <path d="M20 10l4 4 4-4M20 38l4-4 4 4M10 20l4 4-4 4M38 20l-4 4 4 4" />
       </svg>
 
-      {/* Bottom-left subtle ice crystal accent */}
+      {/* Bottom-left subtle ice crystal accent creeping inward */}
       <svg
         aria-hidden="true"
         viewBox="0 0 32 32"
-        className="pointer-events-none absolute bottom-0.5 left-1.5 w-5 h-5 text-sky-200/45"
+        className={cn(
+          'pointer-events-none absolute bottom-0.5 left-1.5 w-5 h-5 text-sky-200/65 transition-all',
+          isShowing
+            ? 'opacity-100 translate-x-0 translate-y-0 scale-100 duration-[2000ms] ease-out'
+            : 'opacity-0 -translate-x-2 translate-y-2 scale-75 duration-200'
+        )}
         fill="none"
         stroke="currentColor"
         strokeWidth="1.3"

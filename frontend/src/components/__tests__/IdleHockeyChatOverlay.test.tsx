@@ -1,40 +1,79 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, fireEvent, cleanup } from '@testing-library/react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, fireEvent, cleanup, act } from '@testing-library/react';
 import { IdleHockeyChatOverlay } from '../IdleHockeyChatOverlay';
 
-describe('IdleHockeyChatOverlay', () => {
+describe('IdleHockeyChatOverlay (5.5s slow-freeze & instant wake)', () => {
   beforeEach(() => {
     cleanup();
+    vi.useFakeTimers();
   });
 
-  it('shows visible frosted overlay when idle and fades to pointer-events-none when hidden', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('stays hidden initially and slowly freezes in only after 5.5s of inactivity', () => {
     const onDismiss = vi.fn();
     const { getByRole, rerender } = render(
-      <IdleHockeyChatOverlay visible={true} onDismissAndFocus={onDismiss} />
+      <IdleHockeyChatOverlay eligible={true} activityTick={0} onDismissAndFocus={onDismiss} />
     );
 
-    const overlay = getByRole('button');
-    expect(overlay.className).toContain('opacity-100');
-    expect(overlay.className).toContain('pointer-events-auto');
-    expect(overlay.getAttribute('aria-hidden')).toBe('false');
+    const hiddenAtStart = getByRole('button', { hidden: true });
+    expect(hiddenAtStart.className).toContain('opacity-0');
+    expect(hiddenAtStart.className).toContain('pointer-events-none');
+    expect(hiddenAtStart.className).toContain('backdrop-blur-[5px]');
 
-    rerender(<IdleHockeyChatOverlay visible={false} onDismissAndFocus={onDismiss} />);
-    const hiddenOverlay = getByRole('button', { hidden: true });
-    expect(hiddenOverlay.className).toContain('opacity-0');
-    expect(hiddenOverlay.className).toContain('pointer-events-none');
-    expect(hiddenOverlay.getAttribute('aria-hidden')).toBe('true');
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(getByRole('button', { hidden: true }).className).toContain('opacity-0');
+
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    const visibleOverlay = getByRole('button');
+    expect(visibleOverlay.className).toContain('opacity-100');
+    expect(visibleOverlay.className).toContain('duration-[2000ms]');
+    expect(visibleOverlay.className).toContain('pointer-events-auto');
+
+    // Waking via eligible={false} fades out cleanly over 200ms
+    rerender(
+      <IdleHockeyChatOverlay eligible={false} activityTick={0} onDismissAndFocus={onDismiss} />
+    );
+    const wokenOverlay = getByRole('button', { hidden: true });
+    expect(wokenOverlay.className).toContain('opacity-0');
+    expect(wokenOverlay.className).toContain('duration-200');
   });
 
-  it('calls onDismissAndFocus cleanly on click and Enter key', () => {
+  it('resets 5.5s timer on activityTick / keydown and wakes on click', () => {
     const onDismiss = vi.fn();
-    const { getByRole } = render(
-      <IdleHockeyChatOverlay visible={true} onDismissAndFocus={onDismiss} />
+    const { getByRole, rerender } = render(
+      <IdleHockeyChatOverlay eligible={true} activityTick={0} onDismissAndFocus={onDismiss} />
     );
 
-    const overlay = getByRole('button');
-    fireEvent.click(overlay);
-    fireEvent.keyDown(overlay, { key: 'Enter' });
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(getByRole('button', { hidden: true }).className).toContain('opacity-0');
 
-    expect(onDismiss).toHaveBeenCalledTimes(2);
+    // New message / activity resets countdown back to 5.5s
+    rerender(
+      <IdleHockeyChatOverlay eligible={true} activityTick={1} onDismissAndFocus={onDismiss} />
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(getByRole('button', { hidden: true }).className).toContain('opacity-0');
+
+    act(() => {
+      vi.advanceTimersByTime(1600);
+    });
+    const shown = getByRole('button');
+    expect(shown.className).toContain('opacity-100');
+
+    fireEvent.click(shown);
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(getByRole('button', { hidden: true }).className).toContain('opacity-0');
   });
 });

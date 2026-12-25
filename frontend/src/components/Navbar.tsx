@@ -22,7 +22,7 @@ import { useOnlineCount } from '../hooks/useOnlineCount';
 import { BrandLogo } from './BrandLogo';
 import { cn } from './ui/tokens';
 
-function ThemeTogglePill({ compact = false }: { compact?: boolean }) {
+export function ThemeTogglePill({ compact = false }: { compact?: boolean }) {
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === 'dark';
 

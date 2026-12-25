@@ -103,7 +103,6 @@ export function TextChatPage() {
   const [messages, setMessages] = useState<TextMessageItem[]>([]);
   const [messageInput, setMessageInput] = useState('');
   const [chatInputFocused, setChatInputFocused] = useState(false);
-  const [hockeyDismissed, setHockeyDismissed] = useState(false);
   const chatInputRef = useRef<HTMLInputElement | null>(null);
   const [wsError, setWsError] = useState<string | null>(null);
   const [isStartingGuest, setIsStartingGuest] = useState(false);
@@ -309,7 +308,6 @@ export function TextChatPage() {
             case 'MATCH_FOUND': {
               clearNextPending();
               setCallEndedNotice(false);
-              setHockeyDismissed(false);
               hasActiveSessionRef.current = true;
               sessionIdRef.current = msg.sessionId;
               setSessionId(msg.sessionId);
@@ -349,7 +347,6 @@ export function TextChatPage() {
               clearNextPending();
               resetTyping();
               setChatInputFocused(false);
-              setHockeyDismissed(false);
               hasActiveSessionRef.current = false;
               sessionIdRef.current = null;
               setSessionId(null);
@@ -372,7 +369,6 @@ export function TextChatPage() {
               hasActiveSessionRef.current = false;
               resetTyping();
               setChatInputFocused(false);
-              setHockeyDismissed(false);
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
@@ -390,7 +386,6 @@ export function TextChatPage() {
               hasActiveSessionRef.current = false;
               resetTyping();
               setChatInputFocused(false);
-              setHockeyDismissed(false);
               sessionIdRef.current = null;
               setSessionId(null);
               setPartner(null);
@@ -516,7 +511,6 @@ export function TextChatPage() {
     clearNextPending();
     resetTyping();
     setChatInputFocused(false);
-    setHockeyDismissed(false);
     hasActiveSessionRef.current = false;
     const curSession = sessionIdRef.current;
     sessionIdRef.current = null;
@@ -1049,20 +1043,13 @@ export function TextChatPage() {
               >
                 <Send className="w-4 h-4" />
               </button>
-              <IdleHockeyChatOverlay
-                visible={
-                  chatState !== 'connected' &&
-                  !chatInputFocused &&
-                  messageInput.length === 0 &&
-                  !hockeyDismissed
-                }
-                onDismissAndFocus={() => {
-                  setHockeyDismissed(true);
-                  if (chatState === 'connected') {
+                <IdleHockeyChatOverlay
+                  eligible={!chatInputFocused && messageInput.length === 0}
+                  activityTick={messages.length}
+                  onDismissAndFocus={() => {
                     chatInputRef.current?.focus();
-                  }
-                }}
-              />
+                  }}
+                />
             </div>
           </form>
         </div>
